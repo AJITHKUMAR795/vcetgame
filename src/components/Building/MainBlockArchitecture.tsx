@@ -14,6 +14,7 @@ import {
   MAT_INTERIOR_WALL,
   MAT_METAL_DARK,
   MAT_SOFA_FABRIC,
+  StairwellGuardrail,
   WalkableStaircase,
   WallWithDoorway,
 } from './InteriorKit';
@@ -55,8 +56,7 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
   return (
     <group>
       {/* ===================== GROUND FLOOR & WALKABLE QUADRANGLE SHELL (0..10.5m) ===================== */}
-      {/* Ground Floor Interior Slabs across all 4 wings */}
-      <FloorSlab width={W - 0.2} length={wingNS - 0.2} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
+      {/* Ground Floor Interior Slabs across all 4 wings (leaving courtyard center open) */}
       <group position={[0, 0, L / 2 - wingNS / 2]}>
         <FloorSlab width={W - 0.2} length={wingNS - 0.2} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
       </group>
@@ -64,10 +64,10 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
         <FloorSlab width={W - 0.2} length={wingNS - 0.2} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
       </group>
       <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
-        <FloorSlab width={wingEW - 0.2} length={cl} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
+        <FloorSlab width={wingEW - 0.2} length={cl + 0.6} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
       </group>
       <group position={[W / 2 - wingEW / 2, 0, 0]}>
-        <FloorSlab width={wingEW - 0.2} length={cl} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
+        <FloorSlab width={wingEW - 0.2} length={cl + 0.6} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
       </group>
 
       {/* Outer Perimeter Walls (0..10.5m) with Doorways aligned to Porticos & Entrances */}
@@ -176,50 +176,112 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
         </group>
       ))}
 
-      {/* ===================== UPPER FLOOR SLABS & TWIN STAIRCASES ===================== */}
-      {[3.5, 7.0].map((fy, fi) => (
-        <group key={`main-floor-${fi}`}>
-          {/* South & North Wing Slabs */}
-          <group position={[0, 0, L / 2 - wingNS / 2]}>
-            <FloorSlab width={W - 0.8} length={wingNS - 0.8} y={fy} thickness={0.24} material={MAT_FLOOR_TILE} />
-          </group>
-          <group position={[0, 0, -(L / 2 - wingNS / 2)]}>
-            <FloorSlab width={W - 0.8} length={wingNS - 0.8} y={fy} thickness={0.24} material={MAT_FLOOR_TILE} />
-          </group>
+      {/* ===================== UPPER FLOOR SLABS & TWIN DOG-LEG STAIRCASES ===================== */}
+      {[3.5, 7.0].map((fy, fi) => {
+        // Side-by-side stairwell openings prevent vertical headroom clashes between Flight 1 and Flight 2
+        const westOpening =
+          fi === 0
+            ? { x: -1.8, z: -10.5, w: 3.32, l: 7.0 }
+            : { x: 2.0, z: -10.5, w: 3.32, l: 7.0 };
+        const eastOpening =
+          fi === 0
+            ? { x: -2.0, z: 10.5, w: 3.32, l: 7.0 }
+            : { x: 1.8, z: 10.5, w: 3.32, l: 7.0 };
 
-          {/* West Wing Slab with Stairwell Opening */}
-          <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
-            <FloorSlab
-              width={wingEW - 0.8}
-              length={cl + 0.4}
-              y={fy}
-              thickness={0.24}
-              material={MAT_FLOOR_TILE}
-              opening={{ x: 0, z: -4, w: 3.6, l: 6.8 }}
-            />
+        return (
+          <group key={`main-floor-${fi}`}>
+            {/* South & North Wing Slabs */}
+            <group position={[0, 0, L / 2 - wingNS / 2]}>
+              <FloorSlab width={W - 0.8} length={wingNS - 0.6} y={fy} thickness={0.24} material={MAT_FLOOR_TILE} />
+            </group>
+            <group position={[0, 0, -(L / 2 - wingNS / 2)]}>
+              <FloorSlab width={W - 0.8} length={wingNS - 0.6} y={fy} thickness={0.24} material={MAT_FLOOR_TILE} />
+            </group>
+
+            {/* West Wing Slab with Dedicated Offset Stairwell Opening */}
+            <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
+              <FloorSlab
+                width={wingEW - 0.4}
+                length={cl + 1.0}
+                y={fy}
+                thickness={0.24}
+                material={MAT_FLOOR_TILE}
+                opening={westOpening}
+              />
+            </group>
+
+            {/* East Wing Slab with Dedicated Offset Stairwell Opening */}
+            <group position={[W / 2 - wingEW / 2, 0, 0]}>
+              <FloorSlab
+                width={wingEW - 0.4}
+                length={cl + 1.0}
+                y={fy}
+                thickness={0.24}
+                material={MAT_FLOOR_TILE}
+                opening={eastOpening}
+              />
+            </group>
           </group>
+        );
+      })}
 
-          {/* East Wing Slab with Stairwell Opening */}
-          <group position={[W / 2 - wingEW / 2, 0, 0]}>
-            <FloorSlab
-              width={wingEW - 0.8}
-              length={cl + 0.4}
-              y={fy}
-              thickness={0.24}
-              material={MAT_FLOOR_TILE}
-              opening={{ x: 0, z: 6, w: 3.6, l: 6.8 }}
-            />
-          </group>
-        </group>
-      ))}
+      {/* West Wing Grand Twin-Flight Staircase (Ground 0.16 -> Floor 1 3.62 -> Floor 2 7.12) */}
+      <WalkableStaircase
+        position={[-25.8, 0.16, -10.5]}
+        width={3.2}
+        totalRise={3.46}
+        totalRun={6.8}
+        stepCount={16}
+      />
+      <StairwellGuardrail
+        position={[-25.8, 3.62, -10.5]}
+        width={3.36}
+        length={7.04}
+        openEnd="north"
+      />
+      <WalkableStaircase
+        position={[-22.0, 3.62, -10.5]}
+        rotationY={Math.PI}
+        width={3.2}
+        totalRise={3.5}
+        totalRun={6.8}
+        stepCount={16}
+      />
+      <StairwellGuardrail
+        position={[-22.0, 7.12, -10.5]}
+        width={3.36}
+        length={7.04}
+        openEnd="south"
+      />
 
-      {/* West Wing Staircase (Ground -> Floor 1 -> Floor 2) */}
-      <WalkableStaircase position={[-(W / 2 - wingEW / 2), 0.08, -4]} width={3.1} totalRise={3.5} totalRun={6.0} stepCount={12} />
-      <WalkableStaircase position={[-(W / 2 - wingEW / 2), 3.58, -4]} rotationY={Math.PI} width={3.1} totalRise={3.5} totalRun={6.0} stepCount={12} />
-
-      {/* East Wing Staircase (Ground -> Floor 1 -> Floor 2) */}
-      <WalkableStaircase position={[W / 2 - wingEW / 2, 0.08, 6]} width={3.1} totalRise={3.5} totalRun={6.0} stepCount={12} />
-      <WalkableStaircase position={[W / 2 - wingEW / 2, 3.58, 6]} rotationY={Math.PI} width={3.1} totalRise={3.5} totalRun={6.0} stepCount={12} />
+      {/* East Wing Grand Twin-Flight Staircase (Ground 0.16 -> Floor 1 3.62 -> Floor 2 7.12) */}
+      <WalkableStaircase
+        position={[22.0, 0.16, 10.5]}
+        width={3.2}
+        totalRise={3.46}
+        totalRun={6.8}
+        stepCount={16}
+      />
+      <StairwellGuardrail
+        position={[22.0, 3.62, 10.5]}
+        width={3.36}
+        length={7.04}
+        openEnd="north"
+      />
+      <WalkableStaircase
+        position={[25.8, 3.62, 10.5]}
+        rotationY={Math.PI}
+        width={3.2}
+        totalRise={3.5}
+        totalRun={6.8}
+        stepCount={16}
+      />
+      <StairwellGuardrail
+        position={[25.8, 7.12, 10.5]}
+        width={3.36}
+        length={7.04}
+        openEnd="south"
+      />
 
       {/* ===================== REAL INTERIOR ENVIRONMENT & FURNITURE ===================== */}
       {/* Ground Floor South Lobby: Reception Desk, Pillars & Waiting Sofas */}

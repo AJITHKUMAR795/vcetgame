@@ -179,6 +179,134 @@ const DamageVignette: React.FC<{ health: number; isAlive: boolean }> = ({
   );
 };
 
+const WeaponAmmoHUD: React.FC = () => {
+  const { playerStatsRef, subscribeAmmo, switchWeapon } = useGame();
+  const [, setAmmoVersion] = useState(0);
+
+  useEffect(() => {
+    return subscribeAmmo(() => {
+      setAmmoVersion((v) => v + 1);
+    });
+  }, [subscribeAmmo]);
+
+  const stats = playerStatsRef.current;
+  const activeWeapon = WEAPONS[stats.activeWeaponId];
+  const magCount = stats.magAmmo[stats.activeWeaponId];
+  const reserveCount = stats.reserveAmmo[stats.activeWeaponId];
+  const isLowAmmo = magCount > 0 && magCount <= Math.ceil(activeWeapon.magSize * 0.3);
+
+  const [reloadProgress, setReloadProgress] = useState(0);
+  const [reloadRemainingSec, setReloadRemainingSec] = useState(0);
+
+  useEffect(() => {
+    if (!stats.isReloading) {
+      setReloadProgress(0);
+      setReloadRemainingSec(0);
+      return;
+    }
+
+    let rafId = 0;
+    const updateReload = () => {
+      const latest = playerStatsRef.current;
+      if (!latest.isReloading) {
+        setReloadProgress(0);
+        setReloadRemainingSec(0);
+        return;
+      }
+      const elapsed = performance.now() - latest.reloadStartedAt;
+      const duration = Math.max(1, latest.reloadDurationMs);
+      const pct = Math.max(0, Math.min(1, elapsed / duration));
+      setReloadProgress(pct);
+      setReloadRemainingSec(Math.max(0, (duration - elapsed) / 1000));
+      if (pct < 1) {
+        rafId = requestAnimationFrame(updateReload);
+      }
+    };
+
+    rafId = requestAnimationFrame(updateReload);
+    return () => cancelAnimationFrame(rafId);
+  }, [stats.isReloading, stats.reloadStartedAt, stats.reloadDurationMs, playerStatsRef]);
+
+  return (
+    <div className="pointer-events-auto flex flex-col items-end gap-2">
+      <div className="flex items-center gap-1.5">
+        {WEAPON_LIST.map((w) => {
+          const active = w.id === stats.activeWeaponId;
+          return (
+            <button
+              key={w.id}
+              type="button"
+              onClick={() => switchWeapon(w.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                active
+                  ? 'bg-slate-100 text-slate-950 border-white shadow-md'
+                  : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:border-slate-600'
+              }`}
+            >
+              [{w.slot}] {w.id.toUpperCase()}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="min-w-[235px] rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl px-4 py-3 shadow-2xl space-y-2">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-200 uppercase tracking-wider">
+                {activeWeapon.name}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono font-bold text-sky-300">
+                {activeWeapon.isAutomatic ? 'AUTO' : 'SEMI'}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {stats.isReloading ? (
+                <span className="text-amber-400 font-bold">
+                  RELOADING {reloadRemainingSec.toFixed(1)}s
+                </span>
+              ) : magCount === 0 ? (
+                <span className="text-rose-400 font-bold animate-pulse">
+                  EMPTY • PRESS [R] TO RELOAD
+                </span>
+              ) : (
+                <span>[R] Reload • [LMB] Fire</span>
+              )}
+            </div>
+          </div>
+
+          <div className="text-right font-mono">
+            <span
+              className={`text-2xl font-black ${
+                magCount === 0
+                  ? 'text-rose-400'
+                  : isLowAmmo
+                  ? 'text-amber-400'
+                  : 'text-white'
+              }`}
+            >
+              {magCount}
+            </span>
+            <span className="text-xs text-slate-400 font-bold">
+              {' '}
+              / {reserveCount}
+            </span>
+          </div>
+        </div>
+
+        {stats.isReloading && (
+          <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-75"
+              style={{ width: `${reloadProgress * 100}%` }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const GameHUD: React.FC<GameHUDProps> = ({
   solarState,
   onToggleTimePanel,
@@ -205,22 +333,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     joinMatch,
     logCurrentCoords,
     requestPointerLock,
-    switchWeapon,
     respawnPlayer,
     leaveToLobby,
     setMode,
   } = useGame();
 
-  const [reloadProgress, setReloadProgress] = useState(0);
-  const [reloadRemainingSec, setReloadRemainingSec] = useState(0);
   const [respawnCountdown, setRespawnCountdown] = useState(0);
   const [matchTimeRemainingMs, setMatchTimeRemainingMs] = useState(5 * 60 * 1000);
   const [waveCountdownSec, setWaveCountdownSec] = useState(0);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-
-  const activeWeapon = WEAPONS[playerStats.activeWeaponId];
-  const magCount = playerStats.magAmmo[playerStats.activeWeaponId];
-  const reserveCount = playerStats.reserveAmmo[playerStats.activeWeaponId];
 
   useEffect(() => {
     if (matchPhase !== 'playing') return;
@@ -231,33 +352,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     const id = setInterval(updateClock, 250);
     return () => clearInterval(id);
   }, [matchPhase, matchSnapshot.matchEndsAt]);
-
-  useEffect(() => {
-    if (!playerStats.isReloading) {
-      setReloadProgress(0);
-      setReloadRemainingSec(0);
-      return;
-    }
-
-    let rafId = 0;
-    const updateReload = () => {
-      const elapsed = performance.now() - playerStats.reloadStartedAt;
-      const duration = Math.max(1, playerStats.reloadDurationMs);
-      const pct = Math.max(0, Math.min(1, elapsed / duration));
-      setReloadProgress(pct);
-      setReloadRemainingSec(Math.max(0, (duration - elapsed) / 1000));
-      if (pct < 1) {
-        rafId = requestAnimationFrame(updateReload);
-      }
-    };
-
-    rafId = requestAnimationFrame(updateReload);
-    return () => cancelAnimationFrame(rafId);
-  }, [
-    playerStats.isReloading,
-    playerStats.reloadStartedAt,
-    playerStats.reloadDurationMs,
-  ]);
 
   useEffect(() => {
     if (!eliminationInfo) {
@@ -295,7 +389,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return <MatchEndOverlay />;
   }
 
-  const isLowAmmo = magCount > 0 && magCount <= Math.ceil(activeWeapon.magSize * 0.3);
   const isTdm = matchSnapshot.gameMode === 'tdm';
   const isInvasion = matchSnapshot.gameMode === 'invasion';
   const ffaLeaderKills = Math.max(
@@ -824,82 +917,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          <div className="flex items-center gap-1.5">
-            {WEAPON_LIST.map((w) => {
-              const active = w.id === playerStats.activeWeaponId;
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  onClick={() => switchWeapon(w.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
-                    active
-                      ? 'bg-slate-100 text-slate-950 border-white shadow-md'
-                      : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:border-slate-600'
-                  }`}
-                >
-                  [{w.slot}] {w.id.toUpperCase()}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="min-w-[235px] rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl px-4 py-3 shadow-2xl space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-slate-200 uppercase tracking-wider">
-                    {activeWeapon.name}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono font-bold text-sky-300">
-                    {activeWeapon.isAutomatic ? 'AUTO' : 'SEMI'}
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
-                  {playerStats.isReloading ? (
-                    <span className="text-amber-400 font-bold">
-                      RELOADING {reloadRemainingSec.toFixed(1)}s
-                    </span>
-                  ) : magCount === 0 ? (
-                    <span className="text-rose-400 font-bold animate-pulse">
-                      EMPTY • PRESS [R] TO RELOAD
-                    </span>
-                  ) : (
-                    <span>[R] Reload • [LMB] Fire</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="text-right font-mono">
-                <span
-                  className={`text-2xl font-black ${
-                    magCount === 0
-                      ? 'text-rose-400'
-                      : isLowAmmo
-                      ? 'text-amber-400'
-                      : 'text-white'
-                  }`}
-                >
-                  {magCount}
-                </span>
-                <span className="text-xs text-slate-400 font-bold">
-                  {' '}
-                  / {reserveCount}
-                </span>
-              </div>
-            </div>
-
-            {playerStats.isReloading && (
-              <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-75"
-                  style={{ width: `${reloadProgress * 100}%` }}
-                />
-              </div>
-            )}
-          </div>
-        </div>
+        <WeaponAmmoHUD />
       </div>
     </div>
   );

@@ -77,15 +77,21 @@ export const WeaponSystem: React.FC = () => {
   const {
     campusColliderRef,
     remoteHitboxMeshesRef,
-    crosshairSpreadRef,
+    hitmarkerRef,
     pushFloatingDamageNumber,
     hitBot,
     matchSnapshot,
     selfTeam,
     playerStats,
+    playerStatsRef,
     playerTransformRef,
     fireWeapon,
   } = useGame();
+
+  const matchSnapshotRef = useRef(matchSnapshot);
+  matchSnapshotRef.current = matchSnapshot;
+  const selfTeamRef = useRef(selfTeam);
+  selfTeamRef.current = selfTeam;
 
   // Camera-locked viewmodel hierarchy (zero frame-lag attachment)
   const cameraRigRef = useRef<THREE.Group | null>(null);
@@ -143,7 +149,7 @@ export const WeaponSystem: React.FC = () => {
 
   // Shared geometries for pooled VFX
   const tracerGeo = useMemo(
-    () => new THREE.CylinderGeometry(0.016, 0.016, 1, 6, 1, true),
+    () => new THREE.CylinderGeometry(0.02, 0.02, 1, 6, 1, true),
     []
   );
   const sparkGeo = useMemo(() => new THREE.BoxGeometry(0.045, 0.045, 0.14), []);
@@ -252,7 +258,7 @@ export const WeaponSystem: React.FC = () => {
       mesh.visible = true;
       slot.active = true;
       slot.age = 0;
-      slot.maxAge = 0.1;
+      slot.maxAge = 0.085;
     },
     []
   );
@@ -318,18 +324,31 @@ export const WeaponSystem: React.FC = () => {
     const didFire = fireWeapon();
     if (!didFire) return;
 
-    const weapon = WEAPONS[playerStats.activeWeaponId];
-    soundEngine.playGunshot(playerStats.activeWeaponId);
+    const weaponId = playerStatsRef.current.activeWeaponId;
+    const weapon = WEAPONS[weaponId];
+    soundEngine.playGunshot(weaponId);
 
-    // Recoil kickback & muzzle flash
+    // Immediate recoil kickback & muzzle flash (applied synchronously before tracer read)
     recoilZRef.current = weapon.recoilKick;
     recoilPitchRef.current = weapon.recoilKick * 1.45;
     recoilRollRef.current = (Math.random() - 0.5) * 0.09;
-    flashTimerRef.current = 0.045;
+    flashTimerRef.current = 0.05;
 
+    if (weaponPivotRef.current) {
+      weaponPivotRef.current.position.z = -0.44 + recoilZRef.current;
+      weaponPivotRef.current.rotation.x = recoilPitchRef.current;
+      weaponPivotRef.current.rotation.z = recoilRollRef.current;
+    }
     if (muzzleMeshRef.current) {
       muzzleMeshRef.current.rotation.z = Math.random() * Math.PI * 2;
+      muzzleMeshRef.current.visible = true;
     }
+    if (muzzleLightRef.current) {
+      muzzleLightRef.current.intensity = 8;
+    }
+
+    // Ensure camera & viewmodel world matrices are current on this exact input event
+    camera.updateMatrixWorld(true);
 
     // Hitscan raycast from center of camera
     camera.getWorldPosition(_rayOrigin);
@@ -392,10 +411,10 @@ export const WeaponSystem: React.FC = () => {
 
         const targetPlayer = networkManager.getRemotePlayerById(targetId);
         if (
-          (matchSnapshot.gameMode === 'tdm' &&
+          (matchSnapshotRef.current.gameMode === 'tdm' &&
             targetPlayer &&
-            targetPlayer.team === selfTeam) ||
-          matchSnapshot.gameMode === 'invasion'
+            targetPlayer.team === selfTeamRef.current) ||
+          matchSnapshotRef.current.gameMode === 'invasion'
         ) {
           continue;
         }
@@ -411,11 +430,16 @@ export const WeaponSystem: React.FC = () => {
       _hitPoint.copy(_playerHitPoint);
       _hitNormal.copy(_rayDir).negate();
       spawnImpactSparks(_hitPoint, _hitNormal);
+      const isCrit = hitZone === 'head';
+      hitmarkerRef.current.isHeadshot = isCrit;
+      hitmarkerRef.current.triggeredAt = performance.now();
+      soundEngine.playHitmarker(isCrit);
+
       const localRes = hitBot(
         hitBotId,
         hitZone,
         [_hitPoint.x, _hitPoint.y, _hitPoint.z],
-        playerStats.activeWeaponId
+        weaponId
       );
       if (localRes?.confirmedLocally) {
         _projVec.copy(_hitPoint).project(camera);
@@ -431,11 +455,16 @@ export const WeaponSystem: React.FC = () => {
       _hitPoint.copy(_playerHitPoint);
       _hitNormal.copy(_rayDir).negate();
       spawnImpactSparks(_hitPoint, _hitNormal);
+      const isHead = hitZone === 'head';
+      hitmarkerRef.current.isHeadshot = isHead;
+      hitmarkerRef.current.triggeredAt = performance.now();
+      soundEngine.playHitmarker(isHead);
+
       networkManager.sendHitEvent({
         targetId: hitTargetId,
         hitZone,
         hitPoint: [_hitPoint.x, _hitPoint.y, _hitPoint.z],
-        weaponId: playerStats.activeWeaponId,
+        weaponId,
       });
     } else if (worldHit) {
       _hitPoint.copy(worldHit.point);
@@ -468,35 +497,34 @@ export const WeaponSystem: React.FC = () => {
       origin: [_muzzleWorld.x, _muzzleWorld.y, _muzzleWorld.z],
       direction: [_rayDir.x, _rayDir.y, _rayDir.z],
       hitPoint: [_hitPoint.x, _hitPoint.y, _hitPoint.z],
-      weaponId: playerStats.activeWeaponId,
+      weaponId,
       timestamp: Date.now(),
     });
   }, [
     gl,
     fireWeapon,
-    playerStats.activeWeaponId,
+    playerStatsRef,
     camera,
     playerTransformRef,
     campusColliderRef,
     remoteHitboxMeshesRef,
+    hitmarkerRef,
     hitBot,
     pushFloatingDamageNumber,
-    matchSnapshot.gameMode,
-    selfTeam,
     spawnImpactSparks,
     spawnTracer,
   ]);
 
-  // Mouse input listeners (supports click & hold auto-fire)
+  // Pointer input listeners (earliest raw click response + hold auto-fire)
   useEffect(() => {
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       if (document.pointerLockElement !== gl.domElement) return;
       isMouseDownRef.current = true;
       tryShoot();
     };
 
-    const handleMouseUp = (e: MouseEvent) => {
+    const handlePointerUp = (e: PointerEvent) => {
       if (e.button === 0) {
         isMouseDownRef.current = false;
       }
@@ -506,14 +534,16 @@ export const WeaponSystem: React.FC = () => {
       isMouseDownRef.current = false;
     };
 
-    window.addEventListener('mousedown', handleMouseDown);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', resetMouse);
     window.addEventListener('blur', resetMouse);
     document.addEventListener('pointerlockchange', resetMouse);
 
     return () => {
-      window.removeEventListener('mousedown', handleMouseDown);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', resetMouse);
       window.removeEventListener('blur', resetMouse);
       document.removeEventListener('pointerlockchange', resetMouse);
     };
@@ -521,11 +551,13 @@ export const WeaponSystem: React.FC = () => {
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const liveStats = playerStatsRef.current;
+    const liveWeapon = WEAPONS[liveStats.activeWeaponId];
 
     // 1. Hold-to-auto-fire
     if (
       isMouseDownRef.current &&
-      activeWeapon.isAutomatic &&
+      liveWeapon.isAutomatic &&
       document.pointerLockElement === gl.domElement
     ) {
       tryShoot();
@@ -546,7 +578,7 @@ export const WeaponSystem: React.FC = () => {
     recoilPitchRef.current = THREE.MathUtils.lerp(recoilPitchRef.current, 0, decay);
     recoilRollRef.current = THREE.MathUtils.lerp(recoilRollRef.current, 0, decay);
 
-    const targetReload = playerStats.isReloading ? 1 : 0;
+    const targetReload = liveStats.isReloading ? 1 : 0;
     reloadAnimRef.current = THREE.MathUtils.lerp(
       reloadAnimRef.current,
       targetReload,
@@ -574,7 +606,7 @@ export const WeaponSystem: React.FC = () => {
     }
     if (muzzleLightRef.current) {
       muzzleLightRef.current.intensity = flashOn
-        ? 8 * (flashTimerRef.current / 0.045)
+        ? 8 * (flashTimerRef.current / 0.05)
         : 0;
     }
 
@@ -647,7 +679,7 @@ export const WeaponSystem: React.FC = () => {
     // 7. Update 3D small "x" laser aim marker on surface/target where gun is pointed
     const aimGrp = aimCrossRef.current;
     if (aimGrp) {
-      if (document.pointerLockElement !== gl.domElement || !playerStats.isAlive) {
+      if (document.pointerLockElement !== gl.domElement || !liveStats.isAlive) {
         aimGrp.visible = false;
       } else {
         camera.getWorldPosition(_rayOrigin);
@@ -657,9 +689,9 @@ export const WeaponSystem: React.FC = () => {
           _rayOrigin,
           _rayDir,
           0.2,
-          activeWeapon.range
+          liveWeapon.range
         );
-        const maxAimDist = worldAimHit ? worldAimHit.distance : activeWeapon.range;
+        const maxAimDist = worldAimHit ? worldAimHit.distance : liveWeapon.range;
 
         let aimingHostile = false;
         let aimDist = worldAimHit ? worldAimHit.distance : -1;

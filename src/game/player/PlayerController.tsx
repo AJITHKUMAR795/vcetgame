@@ -29,7 +29,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     settings,
     applyFallDamage,
     playerTransformRef,
-    playerStats,
+    playerStatsRef,
     isDebugCoordsEnabled,
     setDebugCoords,
   } = useGame();
@@ -129,10 +129,15 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
         -PLAYER_PHYSICS.maxPitch,
         Math.min(PLAYER_PHYSICS.maxPitch, t.pitch - e.movementY * sens)
       );
+      // Sync camera orientation immediately so mid-frame clicks aim accurately without 1-frame lag
+      euler.current.set(t.pitch, t.yaw, 0, 'YXZ');
+      camera.quaternion.setFromEuler(euler.current);
+      camera.updateMatrixWorld(false);
     };
 
     const onCanvasClick = () => {
       if (matchPhase !== 'playing') return;
+      soundEngine.warmup();
       if (document.pointerLockElement !== gl.domElement) {
         try {
           const res = gl.domElement.requestPointerLock?.() as unknown;
@@ -158,7 +163,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       document.removeEventListener('mousemove', onMouseMove);
       gl.domElement.removeEventListener('click', onCanvasClick);
     };
-  }, [gl, playerTransformRef, matchPhase]);
+  }, [gl, camera, playerTransformRef, matchPhase]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -179,7 +184,8 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
 
     // 2. Smooth horizontal acceleration on XZ plane (locked while eliminated or in lobby/ended)
     const isLocked = document.pointerLockElement === gl.domElement;
-    const canMove = isLocked && matchPhase === 'playing' && playerStats.isAlive;
+    const curStats = playerStatsRef.current;
+    const canMove = isLocked && matchPhase === 'playing' && curStats.isAlive;
     const moveForward = canMove
       ? (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
         (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)
@@ -394,9 +400,9 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       lastNetSyncRef.current = now;
       networkManager.sendPlayerState(
         t,
-        playerStats.activeWeaponId,
-        playerStats.health,
-        playerStats.isAlive
+        curStats.activeWeaponId,
+        curStats.health,
+        curStats.isAlive
       );
     }
   });

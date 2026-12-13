@@ -25,6 +25,10 @@ class SoundEngine {
     return this.masterVolume;
   }
 
+  warmup(): void {
+    this.ensureContext();
+  }
+
   private ensureContext(): { ctx: AudioContext; out: GainNode } | null {
     if (typeof window === 'undefined' || this.masterVolume <= 0.001) return null;
 
@@ -35,7 +39,7 @@ class SoundEngine {
           .webkitAudioContext;
       if (!AudioCtx) return null;
 
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.masterVolume;
       this.masterGain.connect(this.ctx.destination);

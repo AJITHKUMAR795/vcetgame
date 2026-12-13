@@ -122,7 +122,9 @@ interface GameContextValue {
   requestPointerLock: () => void;
 
   playerTransformRef: React.MutableRefObject<PlayerTransform>;
+  playerStatsRef: React.MutableRefObject<PlayerStats>;
   playerStats: PlayerStats;
+  subscribeAmmo: (listener: () => void) => () => void;
   remotePlayers: RemotePlayerState[];
 
   isDebugCoordsEnabled: boolean;
@@ -307,8 +309,20 @@ export const GameProvider: React.FC<{
   const offlineInvasionRef = useRef<InvasionWaveState | null>(null);
   const offlineRespawnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatsRef = useRef<PlayerStats>(playerStats);
+  const ammoListenersRef = useRef<Set<() => void>>(new Set());
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastShotAtRef = useRef<number>(0);
+
+  const subscribeAmmo = useCallback((listener: () => void) => {
+    ammoListenersRef.current.add(listener);
+    return () => {
+      ammoListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const notifyAmmoListeners = useCallback(() => {
+    ammoListenersRef.current.forEach((cb) => cb());
+  }, []);
 
   const crosshairSpreadRef = useRef({
     moveSpread: 0,
@@ -339,11 +353,15 @@ export const GameProvider: React.FC<{
     isSprinting: false,
   });
 
-  const commitStats = useCallback((updater: (prev: PlayerStats) => PlayerStats) => {
-    const next = updater(playerStatsRef.current);
-    playerStatsRef.current = next;
-    setPlayerStats(next);
-  }, []);
+  const commitStats = useCallback(
+    (updater: (prev: PlayerStats) => PlayerStats) => {
+      const next = updater(playerStatsRef.current);
+      playerStatsRef.current = next;
+      setPlayerStats(next);
+      notifyAmmoListeners();
+    },
+    [notifyAmmoListeners]
+  );
 
   const registerRemoteHitbox = useCallback((mesh: THREE.Mesh) => {
     remoteHitboxMeshesRef.current.add(mesh);
@@ -376,9 +394,13 @@ export const GameProvider: React.FC<{
     const unsubPlayers = networkManager.onPlayersUpdate(setRemotePlayers);
 
     const unsubHitConfirmed = networkManager.onHitConfirmed((event) => {
+      const now = performance.now();
+      const alreadyPlayedLocally = now - hitmarkerRef.current.triggeredAt < 120;
       hitmarkerRef.current.isHeadshot = event.isHeadshot;
-      hitmarkerRef.current.triggeredAt = performance.now();
-      soundEngine.playHitmarker(event.isHeadshot);
+      hitmarkerRef.current.triggeredAt = now;
+      if (!alreadyPlayedLocally) {
+        soundEngine.playHitmarker(event.isHeadshot);
+      }
     });
 
     const unsubDamaged = networkManager.onPlayerDamaged((event) => {
@@ -600,6 +622,7 @@ export const GameProvider: React.FC<{
 
   const requestPointerLock = useCallback(() => {
     if (mode !== 'game' || matchPhase !== 'playing') return;
+    soundEngine.warmup();
     const el = canvasElementRef.current;
     if (el && document.pointerLockElement !== el) {
       try {
@@ -638,6 +661,8 @@ export const GameProvider: React.FC<{
       const freshStats = createInitialStats(cleanName);
       playerStatsRef.current = freshStats;
       setPlayerStats(freshStats);
+      notifyAmmoListeners();
+      soundEngine.warmup();
 
       const spawn = INITIAL_SPAWN;
       playerTransformRef.current = {
@@ -915,33 +940,35 @@ export const GameProvider: React.FC<{
     const prev = playerStatsRef.current;
     if (!prev.isAlive || prev.isReloading) return false;
 
-    const weapon = WEAPONS[prev.activeWeaponId];
+    const wId = prev.activeWeaponId;
+    const weapon = WEAPONS[wId];
     const now = performance.now();
-    if (now - lastShotAtRef.current < weapon.fireRateMs) return false;
+    const elapsed = now - lastShotAtRef.current;
+    if (elapsed < weapon.fireRateMs) return false;
 
-    if (prev.magAmmo[prev.activeWeaponId] <= 0) {
-      if (prev.reserveAmmo[prev.activeWeaponId] > 0) {
+    if (prev.magAmmo[wId] <= 0) {
+      if (prev.reserveAmmo[wId] > 0) {
         reloadWeapon();
       }
       return false;
     }
 
-    lastShotAtRef.current = now;
+    lastShotAtRef.current =
+      elapsed > weapon.fireRateMs * 1.5
+        ? now
+        : Math.min(now, lastShotAtRef.current + weapon.fireRateMs);
     crosshairSpreadRef.current.fireBloom = Math.min(
       14,
       crosshairSpreadRef.current.fireBloom + 5.5
     );
 
-    commitStats((cur) => ({
-      ...cur,
-      magAmmo: {
-        ...cur.magAmmo,
-        [cur.activeWeaponId]: Math.max(0, cur.magAmmo[cur.activeWeaponId] - 1),
-      },
-    }));
+    // Mutate ammo ref synchronously & notify only the lightweight HUD ammo subscriber
+    // to eliminate full React tree re-renders during rapid shooting.
+    prev.magAmmo[wId] = Math.max(0, prev.magAmmo[wId] - 1);
+    notifyAmmoListeners();
 
     return true;
-  }, [commitStats, matchPhase, reloadWeapon]);
+  }, [matchPhase, reloadWeapon, notifyAmmoListeners]);
 
   const applyFallDamage = useCallback(
     (impactSpeed: number) => {
@@ -1108,7 +1135,9 @@ export const GameProvider: React.FC<{
       applyFallDamage,
       requestPointerLock,
       playerTransformRef,
+      playerStatsRef,
       playerStats,
+      subscribeAmmo,
       remotePlayers,
       isDebugCoordsEnabled,
       debugCoords,
@@ -1154,6 +1183,7 @@ export const GameProvider: React.FC<{
       applyFallDamage,
       requestPointerLock,
       playerStats,
+      subscribeAmmo,
       remotePlayers,
       isDebugCoordsEnabled,
       debugCoords,

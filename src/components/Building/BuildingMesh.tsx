@@ -394,12 +394,12 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <FloorSlab width={W - 0.8} length={wingNS - 0.8} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
         </group>
         <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
-          <FloorSlab width={wingEW - 0.8} length={cl + 0.4} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} opening={{ x: 0, z: 0, w: 3.6, l: 6.8 }} />
+          <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} opening={{ x: 0, z: 0, w: 3.24, l: 6.4 }} />
         </group>
         <group position={[W / 2 - wingEW / 2, 0, 0]}>
-          <FloorSlab width={wingEW - 0.8} length={cl + 0.4} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
+          <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
         </group>
-        <WalkableStaircase position={[-(W / 2 - wingEW / 2), 0.08, 0]} width={3.0} totalRise={3.5} totalRun={6.0} stepCount={12} />
+        <WalkableStaircase position={[-(W / 2 - wingEW / 2), 0.16, 0]} width={3.1} totalRise={3.45} totalRun={6.2} stepCount={16} />
 
         {/* Hostel Dorm Rooms */}
         <HostelRoomSet position={[-12, 0.16, L / 2 - wingNS / 2]} />

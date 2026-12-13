@@ -247,69 +247,171 @@ interface WalkableStaircaseProps {
 
 /**
  * Architectural staircase rising from +Z (bottom) to -Z (top).
- * Uses a smooth sloped ramp soffit for glitch-free capsule climbing/descending
- * underneath crisp visual steps and side handrails.
+ * Aligns its smooth sloped ramp core flush with the bottom & top floor surfaces
+ * and pairs it with detailed granite treads, dark steel stringers, and dual handrails.
  */
 export const WalkableStaircase: React.FC<WalkableStaircaseProps> = ({
   position,
   rotationY = 0,
   width = 3.2,
-  totalRise = 3.5,
-  totalRun = 6.2,
-  stepCount = 12,
+  totalRise = 3.46,
+  totalRun = 6.6,
+  stepCount = 16,
 }) => {
   const angle = Math.atan2(totalRise, totalRun);
   const rampLen = Math.hypot(totalRise, totalRun);
+  const rampThickness = 0.22;
+  const halfT = rampThickness / 2;
+  const rampCenterY = totalRise / 2 - halfT * Math.cos(angle);
+  const rampCenterZ = -halfT * Math.sin(angle);
   const stepRise = totalRise / stepCount;
   const stepRun = totalRun / stepCount;
+  const railHeight = 0.92;
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      {/* Smooth Walkable Concrete Ramp Core */}
+      {/* Smooth Flush Walkable Ramp Core (extends slightly into bottom & top slabs) */}
       <mesh
-        position={[0, totalRise / 2 - 0.14, 0]}
+        position={[0, rampCenterY, rampCenterZ]}
         rotation={[angle, 0, 0]}
         material={MAT_STAIR_TREAD}
         castShadow
         receiveShadow
       >
-        <boxGeometry args={[width, 0.24, rampLen + 0.2]} />
+        <boxGeometry args={[width - 0.04, rampThickness, rampLen + 0.34]} />
       </mesh>
 
-      {/* Crisp Visual Stair Steps (non-colliding so capsule glides smoothly on ramp) */}
+      {/* Architectural Dark Steel Side Stringer Beams */}
+      {[-width / 2 + 0.06, width / 2 - 0.06].map((sx, idx) => (
+        <mesh
+          key={`stringer-${idx}`}
+          position={[sx, totalRise / 2 - 0.04, 0]}
+          rotation={[angle, 0, 0]}
+          material={MAT_METAL_DARK}
+          castShadow
+        >
+          <boxGeometry args={[0.12, 0.32, rampLen + 0.3]} />
+        </mesh>
+      ))}
+
+      {/* Visual Steps: Slate Risers + Granite Treads (non-colliding for silk-smooth traversal) */}
       {Array.from({ length: stepCount }).map((_, i) => {
-        const sy = (i + 0.5) * stepRise;
+        const syTop = (i + 1) * stepRise;
         const sz = totalRun / 2 - (i + 0.5) * stepRun;
         return (
-          <mesh
-            key={`step-${i}`}
-            position={[0, sy, sz]}
-            material={MAT_FLOOR_GRANITE}
-            userData={{ noCollide: true }}
-            receiveShadow
-          >
-            <boxGeometry args={[width - 0.06, stepRise, stepRun + 0.04]} />
-          </mesh>
+          <group key={`step-${i}`}>
+            <mesh
+              position={[0, syTop - stepRise * 0.52, sz]}
+              material={MAT_STAIR_TREAD}
+              userData={{ noCollide: true }}
+              receiveShadow
+            >
+              <boxGeometry args={[width - 0.14, stepRise * 0.92, stepRun + 0.02]} />
+            </mesh>
+            <mesh
+              position={[0, syTop - 0.025, sz]}
+              material={MAT_FLOOR_GRANITE}
+              userData={{ noCollide: true }}
+              receiveShadow
+            >
+              <boxGeometry args={[width - 0.1, 0.05, stepRun + 0.05]} />
+            </mesh>
+          </group>
         );
       })}
 
-      {/* Sloped Side Handrails */}
-      {[-width / 2 + 0.08, width / 2 - 0.08].map((rx, idx) => (
+      {/* Twin Sloped Steel Handrails with Mid Rail & Newel Posts */}
+      {[-width / 2 + 0.07, width / 2 - 0.07].map((rx, idx) => (
         <group key={`rail-${idx}`} position={[rx, 0, 0]}>
           <mesh
-            position={[0, totalRise / 2 + 0.85, 0]}
+            position={[0, totalRise / 2 + railHeight, 0]}
             rotation={[angle, 0, 0]}
             material={MAT_METAL_STEEL}
           >
-            <boxGeometry args={[0.07, 0.07, rampLen]} />
+            <boxGeometry args={[0.06, 0.06, rampLen + 0.12]} />
           </mesh>
-          <mesh position={[0, 0.45, totalRun / 2 - 0.1]} material={MAT_METAL_STEEL}>
-            <boxGeometry args={[0.07, 0.9, 0.07]} />
+          <mesh
+            position={[0, totalRise / 2 + railHeight * 0.52, 0]}
+            rotation={[angle, 0, 0]}
+            material={MAT_METAL_DARK}
+          >
+            <boxGeometry args={[0.035, 0.035, rampLen + 0.06]} />
           </mesh>
-          <mesh position={[0, totalRise + 0.45, -totalRun / 2 + 0.1]} material={MAT_METAL_STEEL}>
-            <boxGeometry args={[0.07, 0.9, 0.07]} />
-          </mesh>
+          {[0, 0.5, 1].map((t, pi) => (
+            <mesh
+              key={`post-${pi}`}
+              position={[
+                0,
+                t * totalRise + railHeight / 2,
+                totalRun / 2 - t * totalRun,
+              ]}
+              material={MAT_METAL_DARK}
+            >
+              <boxGeometry args={[0.06, railHeight, 0.06]} />
+            </mesh>
+          ))}
         </group>
+      ))}
+    </group>
+  );
+};
+
+interface StairwellGuardrailProps {
+  position: [number, number, number];
+  width: number;
+  length: number;
+  openEnd?: 'north' | 'south';
+}
+
+/**
+ * Perimeter safety guardrail around a floor stairwell cutout,
+ * leaving the stair entry/exit side completely open.
+ */
+export const StairwellGuardrail: React.FC<StairwellGuardrailProps> = ({
+  position,
+  width,
+  length,
+  openEnd = 'north',
+}) => {
+  const railH = 1.02;
+  const hw = width / 2;
+  const hl = length / 2;
+
+  const renderSpan = (
+    key: string,
+    pos: [number, number, number],
+    spanX: number,
+    spanZ: number
+  ) => (
+    <group key={key} position={pos}>
+      <mesh position={[0, railH, 0]} material={MAT_METAL_STEEL}>
+        <boxGeometry args={[spanX, 0.06, spanZ]} />
+      </mesh>
+      <mesh position={[0, railH * 0.55, 0]} material={MAT_METAL_DARK}>
+        <boxGeometry args={[spanX, 0.04, spanZ]} />
+      </mesh>
+    </group>
+  );
+
+  return (
+    <group position={position}>
+      {renderSpan('west-rail', [-hw, 0, 0], 0.06, length)}
+      {renderSpan('east-rail', [hw, 0, 0], 0.06, length)}
+      {openEnd !== 'north' && renderSpan('north-rail', [0, 0, -hl], width, 0.06)}
+      {openEnd !== 'south' && renderSpan('south-rail', [0, 0, hl], width, 0.06)}
+      {[
+        [-hw, -hl],
+        [hw, -hl],
+        [-hw, hl],
+        [hw, hl],
+      ].map(([px, pz], idx) => (
+        <mesh
+          key={`corner-post-${idx}`}
+          position={[px, railH / 2, pz]}
+          material={MAT_METAL_DARK}
+        >
+          <boxGeometry args={[0.08, railH, 0.08]} />
+        </mesh>
       ))}
     </group>
   );
@@ -499,7 +601,7 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
   const sx = stairPos ? stairPos[0] : width * 0.28;
   const sz = stairPos ? stairPos[1] : 0;
   const stairOpening = hasStaircase
-    ? { x: sx, z: sz, w: 3.8, l: 7.0 }
+    ? { x: sx, z: sz, w: 3.3, l: 6.4 }
     : undefined;
 
   const getMatForHeight = (midY: number) =>
@@ -567,12 +669,12 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
             />
             {hasStaircase && (
               <WalkableStaircase
-                position={[sx, y - floorHeight + 0.08, sz]}
+                position={[sx, y - floorHeight + 0.16, sz]}
                 rotationY={stairRotY}
-                width={3.1}
-                totalRise={floorHeight}
-                totalRun={6.0}
-                stepCount={12}
+                width={3.16}
+                totalRise={floorHeight - 0.05}
+                totalRun={6.2}
+                stepCount={16}
               />
             )}
           </React.Fragment>
