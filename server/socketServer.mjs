@@ -10,6 +10,10 @@ const HEADSHOT_DAMAGE = 50;
 const RESPAWN_DELAY_MS = 3000;
 const MAX_WEAPON_RANGE_METERS = 260;
 
+const MATCH_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+const MATCH_SCORE_LIMIT = 25; // First team/player to 25 eliminations
+const MATCH_INTERMISSION_MS = 10 * 1000; // 10-second summary before next match
+
 function loadArenaSpawnsFromMapConfig() {
   try {
     const mapConfigUrl = new URL('../src/game/mapConfig.js', import.meta.url);
@@ -18,12 +22,21 @@ function loadArenaSpawnsFromMapConfig() {
       .replace(/\bexport\s+const\s+/g, 'const ')
       .replace(/\bexport\s+function\s+/g, 'function ');
     const sandbox = { Math, ARENA_SPAWN_POINTS: null };
-    vm.runInNewContext(`${transformed}\nthis.ARENA_SPAWN_POINTS = ARENA_SPAWN_POINTS;`, sandbox);
-    if (Array.isArray(sandbox.ARENA_SPAWN_POINTS) && sandbox.ARENA_SPAWN_POINTS.length > 0) {
+    vm.runInNewContext(
+      `${transformed}\nthis.ARENA_SPAWN_POINTS = ARENA_SPAWN_POINTS;`,
+      sandbox
+    );
+    if (
+      Array.isArray(sandbox.ARENA_SPAWN_POINTS) &&
+      sandbox.ARENA_SPAWN_POINTS.length > 0
+    ) {
       return sandbox.ARENA_SPAWN_POINTS;
     }
   } catch (err) {
-    console.warn('[VCET Multiplayer] Could not load mapConfig.js spawns, using fallback:', err?.message);
+    console.warn(
+      '[VCET Multiplayer] Could not load mapConfig.js spawns, using fallback:',
+      err?.message
+    );
   }
   return [
     { id: 'central-courtyard-plaza', position: [-20, 0.05, 42], yaw: -0.78 },
@@ -35,21 +48,20 @@ function loadArenaSpawnsFromMapConfig() {
 
 const ARENA_SPAWNS = loadArenaSpawnsFromMapConfig();
 
-/**
- * Pick the spawn point that maximizes minimum distance to alive opponents (or all other players).
- */
 function pickFarthestSpawn(room, targetPlayer) {
   const enemies = [];
-  for (const p of room.values()) {
+  for (const p of room.players.values()) {
     if (p.id === targetPlayer.id || !p.isAlive) continue;
-    if (p.team !== targetPlayer.team) {
+    if (room.gameMode === 'ffa' || p.team !== targetPlayer.team) {
       enemies.push(p);
     }
   }
   const referencePlayers =
     enemies.length > 0
       ? enemies
-      : Array.from(room.values()).filter((p) => p.id !== targetPlayer.id && p.isAlive);
+      : Array.from(room.players.values()).filter(
+          (p) => p.id !== targetPlayer.id && p.isAlive
+        );
 
   if (referencePlayers.length === 0) {
     return ARENA_SPAWNS[Math.floor(Math.random() * ARENA_SPAWNS.length)];
@@ -76,8 +88,7 @@ function pickFarthestSpawn(room, targetPlayer) {
 }
 
 /**
- * Attach the VCET Campus Arena Socket.io multiplayer handler to an HTTP server.
- * Syncs join/leave, 25Hz player transform snapshots, shooting, authoritative damage, kills, and respawns.
+ * Attach the VCET Campus Arena Socket.io multiplayer & match-loop handler to an HTTP server.
  */
 export function attachMultiplayerServer(httpServer, options = {}) {
   const io = new Server(httpServer, {
@@ -88,28 +99,53 @@ export function attachMultiplayerServer(httpServer, options = {}) {
     transports: ['websocket', 'polling'],
   });
 
-  /** @type {Map<string, Map<string, any>>} */
+  const matchDurationMs = options.matchDurationMs || MATCH_DURATION_MS;
+  const scoreLimit = options.scoreLimit || MATCH_SCORE_LIMIT;
+  const intermissionMs = options.intermissionMs || MATCH_INTERMISSION_MS;
+
+  /** @type {Map<string, any>} */
   const rooms = new Map();
   /** @type {Map<string, ReturnType<typeof setTimeout>>} */
   const respawnTimers = new Map();
 
-  function getRoom(roomId) {
+  function createRoom(roomId, gameMode = 'tdm') {
+    const now = Date.now();
+    const room = {
+      id: roomId,
+      gameMode: gameMode === 'ffa' ? 'ffa' : 'tdm',
+      phase: 'playing',
+      matchStartedAt: now,
+      matchEndsAt: now + matchDurationMs,
+      nextMatchAt: null,
+      scoreLimit,
+      teamScores: { alpha: 0, omega: 0 },
+      players: new Map(),
+      nextMatchTimer: null,
+    };
+    rooms.set(roomId, room);
+    return room;
+  }
+
+  function getOrCreateRoom(roomId, preferredGameMode = 'tdm') {
     let room = rooms.get(roomId);
     if (!room) {
-      room = new Map();
-      rooms.set(roomId, room);
+      room = createRoom(roomId, preferredGameMode);
     }
     return room;
   }
 
-  function assignBalancedTeam(room) {
-    let alphaCount = 0;
-    let bravoCount = 0;
-    for (const p of room.values()) {
-      if (p.team === 'alpha') alphaCount++;
-      else bravoCount++;
+  function assignTeam(room, preferredTeam) {
+    if (room.gameMode === 'ffa') return 'ffa';
+    if (preferredTeam === 'alpha' || preferredTeam === 'omega') {
+      return preferredTeam;
     }
-    return alphaCount <= bravoCount ? 'alpha' : 'bravo';
+    let alphaCount = 0;
+    let omegaCount = 0;
+    for (const p of room.players.values()) {
+      if (p.team === 'alpha') alphaCount++;
+      else if (p.team === 'omega') omegaCount++;
+    }
+    return alphaCount <= omegaCount ? 'alpha' : 'omega';
   }
 
   function clearRespawnTimer(playerId) {
@@ -120,22 +156,154 @@ export function attachMultiplayerServer(httpServer, options = {}) {
     }
   }
 
+  function buildMatchSnapshot(room) {
+    return {
+      roomId: room.id,
+      gameMode: room.gameMode,
+      phase: room.phase,
+      matchEndsAt: room.matchEndsAt,
+      nextMatchAt: room.nextMatchAt,
+      scoreLimit: room.scoreLimit,
+      teamScores: { ...room.teamScores },
+    };
+  }
+
+  function computeMatchSummary(room) {
+    const allPlayers = Array.from(room.players.values()).sort(
+      (a, b) => b.kills - a.kills || b.score - a.score || a.deaths - b.deaths
+    );
+    const mvp = allPlayers[0] || null;
+
+    let winnerTeam = 'draw';
+    let title = 'Match Draw';
+
+    if (room.gameMode === 'ffa') {
+      if (mvp) {
+        winnerTeam = 'ffa';
+        title = `${mvp.name} Wins!`;
+      }
+    } else {
+      if (room.teamScores.alpha > room.teamScores.omega) {
+        winnerTeam = 'alpha';
+        title = 'Team Alpha Victory';
+      } else if (room.teamScores.omega > room.teamScores.alpha) {
+        winnerTeam = 'omega';
+        title = 'Team Omega Victory';
+      } else {
+        winnerTeam = 'draw';
+        title = 'Stalemate Draw';
+      }
+    }
+
+    return {
+      winnerTeam,
+      title,
+      teamScores: { ...room.teamScores },
+      mvp: mvp
+        ? {
+            id: mvp.id,
+            name: mvp.name,
+            team: mvp.team,
+            kills: mvp.kills,
+            deaths: mvp.deaths,
+            score: mvp.score,
+          }
+        : null,
+      standings: allPlayers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        kills: p.kills,
+        deaths: p.deaths,
+        score: p.score,
+        pingMs: p.pingMs ?? null,
+      })),
+    };
+  }
+
+  function startNextMatch(roomId) {
+    const room = rooms.get(roomId);
+    if (!room) return;
+
+    if (room.nextMatchTimer) {
+      clearTimeout(room.nextMatchTimer);
+      room.nextMatchTimer = null;
+    }
+
+    const now = Date.now();
+    room.phase = 'playing';
+    room.matchStartedAt = now;
+    room.matchEndsAt = now + matchDurationMs;
+    room.nextMatchAt = null;
+    room.teamScores = { alpha: 0, omega: 0 };
+
+    let idx = 0;
+    for (const player of room.players.values()) {
+      clearRespawnTimer(player.id);
+      const spawn = ARENA_SPAWNS[idx % ARENA_SPAWNS.length];
+      idx++;
+      player.health = MAX_HEALTH;
+      player.isAlive = true;
+      player.kills = 0;
+      player.deaths = 0;
+      player.score = 0;
+      player.position = [...spawn.position];
+      player.yaw = spawn.yaw;
+      player.pitch = 0;
+      player.updatedAt = now;
+    }
+
+    io.to(room.id).emit('match:started', {
+      match: buildMatchSnapshot(room),
+      players: Array.from(room.players.values()),
+    });
+  }
+
+  function endMatch(room) {
+    if (!room || room.phase === 'ended') return;
+    room.phase = 'ended';
+    room.nextMatchAt = Date.now() + intermissionMs;
+
+    for (const player of room.players.values()) {
+      clearRespawnTimer(player.id);
+    }
+
+    const summary = computeMatchSummary(room);
+    io.to(room.id).emit('match:ended', {
+      match: buildMatchSnapshot(room),
+      summary,
+      intermissionMs,
+    });
+
+    if (room.nextMatchTimer) clearTimeout(room.nextMatchTimer);
+    room.nextMatchTimer = setTimeout(() => {
+      startNextMatch(room.id);
+    }, intermissionMs);
+  }
+
+  function cleanupRoomIfEmpty(roomId) {
+    const room = rooms.get(roomId);
+    if (!room || room.players.size > 0) return;
+    if (room.nextMatchTimer) clearTimeout(room.nextMatchTimer);
+    rooms.delete(roomId);
+  }
+
   io.on('connection', (socket) => {
     let currentRoomId = null;
 
     socket.on('player:join', (payload = {}) => {
       const roomId =
         typeof payload.roomId === 'string' && payload.roomId.trim()
-          ? payload.roomId.trim()
-          : 'vcet-arena-1';
+          ? payload.roomId.trim().toUpperCase().slice(0, 24)
+          : 'VCET-ARENA-1';
 
       if (currentRoomId && currentRoomId !== roomId) {
         clearRespawnTimer(socket.id);
         const prevRoom = rooms.get(currentRoomId);
         if (prevRoom) {
-          prevRoom.delete(socket.id);
+          prevRoom.players.delete(socket.id);
           socket.to(currentRoomId).emit('player:left', { id: socket.id });
-          if (prevRoom.size === 0) rooms.delete(currentRoomId);
+          cleanupRoomIfEmpty(currentRoomId);
         }
         socket.leave(currentRoomId);
       }
@@ -143,12 +311,15 @@ export function attachMultiplayerServer(httpServer, options = {}) {
       currentRoomId = roomId;
       socket.join(roomId);
 
-      const room = getRoom(roomId);
-      const team = assignBalancedTeam(room);
+      const room = getOrCreateRoom(roomId, payload.gameMode);
+      const team = assignTeam(room, payload.preferredTeam);
       const name =
         typeof payload.name === 'string' && payload.name.trim()
-          ? payload.name.trim().slice(0, 24)
+          ? payload.name.trim().slice(0, 20)
           : `Cadet-${socket.id.slice(0, 4)}`;
+
+      const spawn =
+        ARENA_SPAWNS[room.players.size % ARENA_SPAWNS.length] || ARENA_SPAWNS[0];
 
       const player = {
         id: socket.id,
@@ -156,37 +327,39 @@ export function attachMultiplayerServer(httpServer, options = {}) {
         team,
         position: Array.isArray(payload.position)
           ? payload.position.slice(0, 3)
-          : [...ARENA_SPAWNS[0].position],
-        yaw: typeof payload.yaw === 'number' ? payload.yaw : ARENA_SPAWNS[0].yaw,
+          : [...spawn.position],
+        yaw: typeof payload.yaw === 'number' ? payload.yaw : spawn.yaw,
         pitch: typeof payload.pitch === 'number' ? payload.pitch : 0,
         health: MAX_HEALTH,
         maxHealth: MAX_HEALTH,
         kills: 0,
         deaths: 0,
         score: 0,
+        pingMs: typeof payload.pingMs === 'number' ? payload.pingMs : null,
         activeWeaponId: payload.activeWeaponId || 'rifle',
-        isAlive: true,
+        isAlive: room.phase === 'playing',
         updatedAt: Date.now(),
       };
 
-      room.set(socket.id, player);
+      room.players.set(socket.id, player);
 
       socket.emit('room:state', {
         selfId: socket.id,
         selfTeam: team,
-        roomId,
+        roomId: room.id,
         tickRateHz: TICK_RATE_HZ,
-        players: Array.from(room.values()),
+        match: buildMatchSnapshot(room),
+        players: Array.from(room.players.values()),
       });
 
-      socket.to(roomId).emit('player:joined', player);
+      socket.to(room.id).emit('player:joined', player);
     });
 
     socket.on('player:state', (payload = {}) => {
       if (!currentRoomId) return;
       const room = rooms.get(currentRoomId);
-      const player = room?.get(socket.id);
-      if (!player || !player.isAlive) return;
+      const player = room?.players.get(socket.id);
+      if (!room || !player || room.phase !== 'playing' || !player.isAlive) return;
 
       if (Array.isArray(payload.position) && payload.position.length === 3) {
         player.position[0] = Number(payload.position[0]) || 0;
@@ -198,16 +371,19 @@ export function attachMultiplayerServer(httpServer, options = {}) {
       if (typeof payload.activeWeaponId === 'string') {
         player.activeWeaponId = payload.activeWeaponId;
       }
+      if (typeof payload.pingMs === 'number' || payload.pingMs === null) {
+        player.pingMs = payload.pingMs;
+      }
       player.updatedAt = Date.now();
     });
 
     socket.on('player:shoot', (payload = {}) => {
       if (!currentRoomId) return;
       const room = rooms.get(currentRoomId);
-      const player = room?.get(socket.id);
-      if (!player || !player.isAlive) return;
+      const player = room?.players.get(socket.id);
+      if (!room || !player || room.phase !== 'playing' || !player.isAlive) return;
 
-      socket.to(currentRoomId).emit('player:shoot', {
+      socket.to(room.id).emit('player:shoot', {
         shooterId: socket.id,
         origin: payload.origin,
         direction: payload.direction,
@@ -220,22 +396,22 @@ export function attachMultiplayerServer(httpServer, options = {}) {
     socket.on('player:hit', (payload = {}) => {
       if (!currentRoomId) return;
       const room = rooms.get(currentRoomId);
-      if (!room) return;
+      if (!room || room.phase !== 'playing') return;
 
-      const attacker = room.get(socket.id);
-      const target = room.get(payload.targetId);
+      const attacker = room.players.get(socket.id);
+      const target = room.players.get(payload.targetId);
       if (!attacker || !target) return;
       if (attacker.id === target.id) return;
       if (!attacker.isAlive || !target.isAlive) return;
 
-      // Validate distance between attacker and target
+      // Prevent friendly fire in TDM mode
+      if (room.gameMode === 'tdm' && attacker.team === target.team) return;
+
       const dx = attacker.position[0] - target.position[0];
       const dy = attacker.position[1] - target.position[1];
       const dz = attacker.position[2] - target.position[2];
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > MAX_WEAPON_RANGE_METERS) return;
+      if (Math.hypot(dx, dy, dz) > MAX_WEAPON_RANGE_METERS) return;
 
-      // Validate reported hitPoint proximity to target (guards against stale/invalid hits)
       if (Array.isArray(payload.hitPoint) && payload.hitPoint.length === 3) {
         const hx = Number(payload.hitPoint[0]) - target.position[0];
         const hy = Number(payload.hitPoint[1]) - (target.position[1] + 0.9);
@@ -245,10 +421,8 @@ export function attachMultiplayerServer(httpServer, options = {}) {
 
       const isHeadshot = payload.hitZone === 'head';
       const damage = isHeadshot ? HEADSHOT_DAMAGE : BODY_DAMAGE;
-
       target.health = Math.max(0, target.health - damage);
 
-      // Confirm hit to shooter for hitmarker & floating damage numbers
       socket.emit('hit:confirmed', {
         targetId: target.id,
         damage,
@@ -258,7 +432,6 @@ export function attachMultiplayerServer(httpServer, options = {}) {
         timestamp: Date.now(),
       });
 
-      // Notify damaged player for vignette & health bar update
       io.to(target.id).emit('player:damaged', {
         attackerId: attacker.id,
         attackerName: attacker.name,
@@ -269,15 +442,18 @@ export function attachMultiplayerServer(httpServer, options = {}) {
         timestamp: Date.now(),
       });
 
-      // Handle elimination and 3-second respawn
       if (target.health <= 0) {
         target.isAlive = false;
         target.deaths += 1;
         attacker.kills += 1;
         attacker.score += isHeadshot ? 150 : 100;
 
-        const roomIdSnapshot = currentRoomId;
-        io.to(roomIdSnapshot).emit('player:killed', {
+        if (room.gameMode === 'tdm') {
+          if (attacker.team === 'alpha') room.teamScores.alpha += 1;
+          else if (attacker.team === 'omega') room.teamScores.omega += 1;
+        }
+
+        io.to(room.id).emit('player:killed', {
           killerId: attacker.id,
           killerName: attacker.name,
           killerTeam: attacker.team,
@@ -297,16 +473,30 @@ export function attachMultiplayerServer(httpServer, options = {}) {
             deaths: target.deaths,
             score: target.score,
           },
+          teamScores: { ...room.teamScores },
           respawnInMs: RESPAWN_DELAY_MS,
           timestamp: Date.now(),
         });
 
+        // Check win condition (25 eliminations)
+        const reachedLimit =
+          room.gameMode === 'tdm'
+            ? room.teamScores.alpha >= room.scoreLimit ||
+              room.teamScores.omega >= room.scoreLimit
+            : attacker.kills >= room.scoreLimit;
+
+        if (reachedLimit) {
+          endMatch(room);
+          return;
+        }
+
+        const roomIdSnapshot = room.id;
         clearRespawnTimer(target.id);
         const timer = setTimeout(() => {
           respawnTimers.delete(target.id);
           const activeRoom = rooms.get(roomIdSnapshot);
-          const victim = activeRoom?.get(target.id);
-          if (!activeRoom || !victim) return;
+          const victim = activeRoom?.players.get(target.id);
+          if (!activeRoom || activeRoom.phase !== 'playing' || !victim) return;
 
           const spawn = pickFarthestSpawn(activeRoom, victim);
           victim.health = MAX_HEALTH;
@@ -340,23 +530,27 @@ export function attachMultiplayerServer(httpServer, options = {}) {
       if (!currentRoomId) return;
       const room = rooms.get(currentRoomId);
       if (room) {
-        room.delete(socket.id);
-        socket.to(currentRoomId).emit('player:left', { id: socket.id });
-        if (room.size === 0) {
-          rooms.delete(currentRoomId);
-        }
+        room.players.delete(socket.id);
+        socket.to(room.id).emit('player:left', { id: socket.id });
+        cleanupRoomIfEmpty(room.id);
       }
     });
   });
 
-  // Authoritative 25Hz world snapshot broadcast loop
+  // Authoritative 25Hz world snapshot + match timer expiration loop
   const tickTimer = setInterval(() => {
     const serverTime = Date.now();
-    for (const [roomId, room] of rooms.entries()) {
-      if (room.size === 0) continue;
-      io.to(roomId).volatile.emit('world:snapshot', {
+    for (const room of rooms.values()) {
+      if (room.players.size === 0) continue;
+
+      if (room.phase === 'playing' && serverTime >= room.matchEndsAt) {
+        endMatch(room);
+      }
+
+      io.to(room.id).volatile.emit('world:snapshot', {
         serverTime,
-        players: Array.from(room.values()),
+        match: buildMatchSnapshot(room),
+        players: Array.from(room.players.values()),
       });
     }
   }, TICK_INTERVAL_MS);
@@ -365,12 +559,18 @@ export function attachMultiplayerServer(httpServer, options = {}) {
     io,
     getStats: () => ({
       rooms: rooms.size,
-      players: Array.from(rooms.values()).reduce((sum, r) => sum + r.size, 0),
+      players: Array.from(rooms.values()).reduce(
+        (sum, r) => sum + r.players.size,
+        0
+      ),
     }),
     close: () => {
       clearInterval(tickTimer);
       for (const timer of respawnTimers.values()) clearTimeout(timer);
       respawnTimers.clear();
+      for (const room of rooms.values()) {
+        if (room.nextMatchTimer) clearTimeout(room.nextMatchTimer);
+      }
       io.close();
     },
   };

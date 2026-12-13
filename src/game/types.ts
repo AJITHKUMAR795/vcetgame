@@ -4,9 +4,19 @@ export type Vec3 = [number, number, number];
 
 export type WeaponId = 'rifle' | 'pistol' | 'smg';
 
-export type NetworkStatus = 'disconnected' | 'connecting' | 'connected' | 'offline-practice';
+export type NetworkStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'offline-practice';
 
 export type MatchPhase = 'lobby' | 'playing' | 'ended';
+
+export type GameModeType = 'tdm' | 'ffa';
+
+export type TeamId = 'alpha' | 'omega' | 'ffa';
+
+export type PreferredTeamOption = 'auto' | 'alpha' | 'omega';
 
 export interface WeaponConfig {
   id: WeaponId;
@@ -26,7 +36,7 @@ export interface WeaponConfig {
 
 export interface PlayerTransform {
   position: Vec3; // Camera eye world position
-  feetY: number;  // Ground contact feet Y position
+  feetY: number; // Ground contact feet Y position
   yaw: number;
   pitch: number;
   velocity: Vec3;
@@ -70,9 +80,13 @@ export interface RemotePlayerState {
   pitch: number;
   health: number;
   maxHealth: number;
+  kills: number;
+  deaths: number;
+  score: number;
+  pingMs: number | null;
   activeWeaponId: WeaponId;
   isAlive: boolean;
-  team?: 'alpha' | 'bravo';
+  team: TeamId;
 }
 
 export interface ShootEvent {
@@ -116,15 +130,16 @@ export interface KillFeedEntry {
   id: string;
   killerId: string;
   killerName: string;
-  killerTeam?: 'alpha' | 'bravo';
+  killerTeam?: TeamId;
   victimId: string;
   victimName: string;
-  victimTeam?: 'alpha' | 'bravo';
+  victimTeam?: TeamId;
   weaponId: WeaponId;
   isHeadshot: boolean;
   position: Vec3;
   killerStats: { kills: number; deaths: number; score: number };
   victimStats: { kills: number; deaths: number; score: number };
+  teamScores?: { alpha: number; omega: number };
   respawnInMs: number;
   timestamp: number;
 }
@@ -145,4 +160,43 @@ export interface FloatingDamageNumber {
   xPct: number;
   yPct: number;
   createdAt: number;
+}
+
+export interface MatchSnapshot {
+  roomId: string;
+  gameMode: GameModeType;
+  phase: 'playing' | 'ended';
+  matchEndsAt: number;
+  nextMatchAt: number | null;
+  scoreLimit: number;
+  teamScores: { alpha: number; omega: number };
+}
+
+export interface MatchStanding {
+  id: string;
+  name: string;
+  team: TeamId;
+  kills: number;
+  deaths: number;
+  score: number;
+  pingMs: number | null;
+}
+
+export interface MatchSummary {
+  winnerTeam: 'alpha' | 'omega' | 'ffa' | 'draw';
+  title: string;
+  teamScores: { alpha: number; omega: number };
+  mvp: MatchStanding | null;
+  standings: MatchStanding[];
+}
+
+export interface MatchEndedEvent {
+  match: MatchSnapshot;
+  summary: MatchSummary;
+  intermissionMs: number;
+}
+
+export interface MatchStartedEvent {
+  match: MatchSnapshot;
+  players: RemotePlayerState[];
 }

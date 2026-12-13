@@ -1,14 +1,20 @@
 import { io, Socket } from 'socket.io-client';
 import {
+  GameModeType,
   HitConfirmedEvent,
   KillFeedEntry,
+  MatchEndedEvent,
+  MatchSnapshot,
+  MatchStartedEvent,
   NetworkStatus,
   PlayerDamagedEvent,
   PlayerHitPayload,
   PlayerRespawnedEvent,
   PlayerTransform,
+  PreferredTeamOption,
   RemotePlayerState,
   ShootEvent,
+  TeamId,
   WeaponId,
 } from '../types';
 
@@ -16,11 +22,14 @@ type PlayersListener = (players: RemotePlayerState[]) => void;
 type StatusListener = (status: NetworkStatus) => void;
 type PingListener = (pingMs: number | null) => void;
 type ShootListener = (event: ShootEvent) => void;
-type TeamListener = (team: 'alpha' | 'bravo') => void;
+type TeamListener = (team: TeamId) => void;
 type HitConfirmedListener = (event: HitConfirmedEvent) => void;
 type DamagedListener = (event: PlayerDamagedEvent) => void;
 type KilledListener = (event: KillFeedEntry) => void;
 type RespawnedListener = (event: PlayerRespawnedEvent) => void;
+type MatchUpdateListener = (match: MatchSnapshot) => void;
+type MatchEndedListener = (event: MatchEndedEvent) => void;
+type MatchStartedListener = (event: MatchStartedEvent) => void;
 
 const SEND_INTERVAL_MS = 40; // 25 ticks per second
 const PING_INTERVAL_MS = 2000;
@@ -36,14 +45,23 @@ function resolveSocketUrl(): string {
   return 'http://localhost:3001';
 }
 
+export interface ConnectLobbyOptions {
+  roomId: string;
+  playerName: string;
+  gameMode: GameModeType;
+  preferredTeam: PreferredTeamOption;
+}
+
 export class NetworkManager {
   private socket: Socket | null = null;
   private status: NetworkStatus = 'disconnected';
   private pingMs: number | null = null;
-  private roomId = 'vcet-arena-1';
+  private roomId = 'VCET-ARENA-1';
   private playerName = 'VCET Cadet';
+  private gameMode: GameModeType = 'tdm';
+  private preferredTeam: PreferredTeamOption = 'auto';
   private localPlayerId = 'local-player';
-  private selfTeam: 'alpha' | 'bravo' = 'alpha';
+  private selfTeam: TeamId = 'alpha';
   private remotePlayers: Map<string, RemotePlayerState> = new Map();
 
   private lastSentAt = 0;
@@ -58,6 +76,9 @@ export class NetworkManager {
   private damagedListeners = new Set<DamagedListener>();
   private killedListeners = new Set<KilledListener>();
   private respawnedListeners = new Set<RespawnedListener>();
+  private matchUpdateListeners = new Set<MatchUpdateListener>();
+  private matchEndedListeners = new Set<MatchEndedListener>();
+  private matchStartedListeners = new Set<MatchStartedListener>();
 
   getStatus(): NetworkStatus {
     return this.status;
@@ -75,7 +96,7 @@ export class NetworkManager {
     return this.localPlayerId;
   }
 
-  getSelfTeam(): 'alpha' | 'bravo' {
+  getSelfTeam(): TeamId {
     return this.selfTeam;
   }
 
@@ -83,23 +104,28 @@ export class NetworkManager {
     return Array.from(this.remotePlayers.values());
   }
 
-  /**
-   * Direct mutable map lookup for 60fps interpolation without React re-renders.
-   */
   getRemotePlayerById(id: string): RemotePlayerState | undefined {
     return this.remotePlayers.get(id);
   }
 
-  connect(roomId: string, playerName: string): void {
-    this.roomId = roomId;
-    this.playerName = playerName || 'VCET Cadet';
+  connect(options: ConnectLobbyOptions): void {
+    this.roomId = (options.roomId || 'VCET-ARENA-1').trim().toUpperCase();
+    this.playerName = (options.playerName || 'VCET Cadet').trim();
+    this.gameMode = options.gameMode || 'tdm';
+    this.preferredTeam = options.preferredTeam || 'auto';
 
     if (typeof window === 'undefined') return;
+
+    const joinPayload = {
+      roomId: this.roomId,
+      name: this.playerName,
+      gameMode: this.gameMode,
+      preferredTeam: this.preferredTeam,
+      pingMs: this.pingMs,
+    };
+
     if (this.socket && this.socket.connected) {
-      this.socket.emit('player:join', {
-        roomId: this.roomId,
-        name: this.playerName,
-      });
+      this.socket.emit('player:join', joinPayload);
       return;
     }
 
@@ -124,6 +150,9 @@ export class NetworkManager {
       socket.emit('player:join', {
         roomId: this.roomId,
         name: this.playerName,
+        gameMode: this.gameMode,
+        preferredTeam: this.preferredTeam,
+        pingMs: this.pingMs,
       });
       this.startPingLoop();
     });
@@ -132,11 +161,15 @@ export class NetworkManager {
       'room:state',
       (data: {
         selfId: string;
-        selfTeam: 'alpha' | 'bravo';
+        selfTeam: TeamId;
+        match?: MatchSnapshot;
         players: RemotePlayerState[];
       }) => {
         if (data.selfId) this.localPlayerId = data.selfId;
         if (data.selfTeam) this.setSelfTeam(data.selfTeam);
+        if (data.match) {
+          this.matchUpdateListeners.forEach((cb) => cb(data.match!));
+        }
 
         this.remotePlayers.clear();
         for (const p of data.players || []) {
@@ -165,9 +198,14 @@ export class NetworkManager {
       'world:snapshot',
       (snapshot: {
         serverTime: number;
+        match?: MatchSnapshot;
         players: RemotePlayerState[];
       }) => {
+        if (snapshot?.match) {
+          this.matchUpdateListeners.forEach((cb) => cb(snapshot.match!));
+        }
         if (!snapshot?.players) return;
+
         let rosterChanged = false;
         const seenIds = new Set<string>();
 
@@ -180,7 +218,6 @@ export class NetworkManager {
             this.remotePlayers.set(incoming.id, incoming);
             rosterChanged = true;
           } else {
-            // Mutate transform in place for zero-re-render 60fps interpolation
             existing.position[0] = incoming.position[0];
             existing.position[1] = incoming.position[1];
             existing.position[2] = incoming.position[2];
@@ -190,12 +227,20 @@ export class NetworkManager {
               existing.activeWeaponId !== incoming.activeWeaponId ||
               existing.isAlive !== incoming.isAlive ||
               existing.health !== incoming.health ||
+              existing.kills !== incoming.kills ||
+              existing.deaths !== incoming.deaths ||
+              existing.score !== incoming.score ||
+              existing.pingMs !== incoming.pingMs ||
               existing.team !== incoming.team ||
               existing.name !== incoming.name
             ) {
               existing.activeWeaponId = incoming.activeWeaponId;
               existing.isAlive = incoming.isAlive;
               existing.health = incoming.health;
+              existing.kills = incoming.kills;
+              existing.deaths = incoming.deaths;
+              existing.score = incoming.score;
+              existing.pingMs = incoming.pingMs;
               existing.team = incoming.team;
               existing.name = incoming.name;
               rosterChanged = true;
@@ -238,6 +283,13 @@ export class NetworkManager {
       if (victim) {
         victim.isAlive = false;
         victim.health = 0;
+        victim.deaths = entry.victimStats.deaths;
+        this.emitPlayers();
+      }
+      const killer = this.remotePlayers.get(entry.killerId);
+      if (killer) {
+        killer.kills = entry.killerStats.kills;
+        killer.score = entry.killerStats.score;
         this.emitPlayers();
       }
       this.killedListeners.forEach((cb) => cb(entry));
@@ -256,6 +308,21 @@ export class NetworkManager {
         }
       }
       this.respawnedListeners.forEach((cb) => cb(event));
+    });
+
+    socket.on('match:ended', (event: MatchEndedEvent) => {
+      this.matchEndedListeners.forEach((cb) => cb(event));
+    });
+
+    socket.on('match:started', (event: MatchStartedEvent) => {
+      this.remotePlayers.clear();
+      for (const p of event.players || []) {
+        if (p.id !== this.localPlayerId) {
+          this.remotePlayers.set(p.id, p);
+        }
+      }
+      this.emitPlayers();
+      this.matchStartedListeners.forEach((cb) => cb(event));
     });
 
     socket.on('connect_error', () => {
@@ -304,6 +371,7 @@ export class NetworkManager {
       activeWeaponId,
       health,
       isAlive,
+      pingMs: this.pingMs,
     });
   }
 
@@ -368,6 +436,21 @@ export class NetworkManager {
     return () => this.respawnedListeners.delete(listener);
   }
 
+  onMatchUpdate(listener: MatchUpdateListener): () => void {
+    this.matchUpdateListeners.add(listener);
+    return () => this.matchUpdateListeners.delete(listener);
+  }
+
+  onMatchEnded(listener: MatchEndedListener): () => void {
+    this.matchEndedListeners.add(listener);
+    return () => this.matchEndedListeners.delete(listener);
+  }
+
+  onMatchStarted(listener: MatchStartedListener): () => void {
+    this.matchStartedListeners.add(listener);
+    return () => this.matchStartedListeners.delete(listener);
+  }
+
   private startPingLoop(): void {
     this.stopPingLoop();
     const measure = () => {
@@ -409,7 +492,7 @@ export class NetworkManager {
     this.pingListeners.forEach((cb) => cb(next));
   }
 
-  private setSelfTeam(team: 'alpha' | 'bravo'): void {
+  private setSelfTeam(team: TeamId): void {
     this.selfTeam = team;
     this.teamListeners.forEach((cb) => cb(team));
   }

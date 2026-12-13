@@ -58,6 +58,8 @@ export const WeaponSystem: React.FC = () => {
     remoteHitboxMeshesRef,
     crosshairSpreadRef,
     pushFloatingDamageNumber,
+    matchSnapshot,
+    selfTeam,
     playerStats,
     playerTransformRef,
     fireWeapon,
@@ -337,18 +339,30 @@ export const WeaponSystem: React.FC = () => {
       _playerRaycaster.far = maxPlayerDist;
 
       const hits = _playerRaycaster.intersectObjects(hitboxes, false);
-      if (hits.length > 0) {
-        const first = hits[0];
-        const targetId = first.object.userData?.targetPlayerId as string | undefined;
-        const hitZone = (first.object.userData?.hitZone as HitZone | undefined) || 'body';
-        if (targetId && first.distance < maxPlayerDist) {
-          closestPlayerHit = {
-            targetId,
-            hitZone,
-            point: first.point.clone(),
-            distance: first.distance,
-          };
+      for (let i = 0; i < hits.length; i++) {
+        const hitItem = hits[i];
+        const targetId = hitItem.object.userData?.targetPlayerId as string | undefined;
+        if (!targetId || hitItem.distance >= maxPlayerDist) continue;
+
+        // Respect friendly-fire protection in TDM mode
+        const targetPlayer = networkManager.getRemotePlayerById(targetId);
+        if (
+          matchSnapshot.gameMode === 'tdm' &&
+          targetPlayer &&
+          targetPlayer.team === selfTeam
+        ) {
+          continue;
         }
+
+        const hitZone =
+          (hitItem.object.userData?.hitZone as HitZone | undefined) || 'body';
+        closestPlayerHit = {
+          targetId,
+          hitZone,
+          point: hitItem.point.clone(),
+          distance: hitItem.distance,
+        };
+        break;
       }
     }
 
@@ -406,6 +420,8 @@ export const WeaponSystem: React.FC = () => {
     playerTransformRef,
     campusColliderRef,
     remoteHitboxMeshesRef,
+    matchSnapshot.gameMode,
+    selfTeam,
     spawnImpactSparks,
     spawnTracer,
   ]);

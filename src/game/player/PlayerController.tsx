@@ -24,6 +24,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     campusColliderRef,
     crosshairSpreadRef,
     setIsColliderReady,
+    matchPhase,
     playerTransformRef,
     playerStats,
     isDebugCoordsEnabled,
@@ -126,6 +127,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     };
 
     const onCanvasClick = () => {
+      if (matchPhase !== 'playing') return;
       if (document.pointerLockElement !== gl.domElement) {
         try {
           const res = gl.domElement.requestPointerLock?.() as unknown;
@@ -151,7 +153,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       document.removeEventListener('mousemove', onMouseMove);
       gl.domElement.removeEventListener('click', onCanvasClick);
     };
-  }, [gl, playerTransformRef]);
+  }, [gl, playerTransformRef, matchPhase]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -170,9 +172,9 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     euler.current.set(t.pitch, t.yaw, 0, 'YXZ');
     camera.quaternion.setFromEuler(euler.current);
 
-    // 2. Smooth horizontal acceleration on XZ plane (locked while eliminated)
+    // 2. Smooth horizontal acceleration on XZ plane (locked while eliminated or in lobby/ended)
     const isLocked = document.pointerLockElement === gl.domElement;
-    const canMove = isLocked && playerStats.isAlive;
+    const canMove = isLocked && matchPhase === 'playing' && playerStats.isAlive;
     const moveForward = canMove
       ? (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
         (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)

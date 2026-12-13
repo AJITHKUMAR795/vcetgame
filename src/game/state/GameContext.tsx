@@ -14,18 +14,23 @@ import {
   AppMode,
   DebugCoordsSnapshot,
   FloatingDamageNumber,
+  GameModeType,
   KillFeedEntry,
   MatchPhase,
+  MatchSnapshot,
+  MatchSummary,
   NetworkStatus,
   PlayerStats,
   PlayerTransform,
+  PreferredTeamOption,
   RemotePlayerState,
+  TeamId,
   WeaponId,
 } from '../types';
 import { CAMPUS_SPAWN_POINTS, PLAYER_PHYSICS } from '../player/physics';
 import { CampusCollider } from '../player/CampusCollider';
 import { WEAPONS } from '../weapons/weaponsConfig';
-import { networkManager } from '../network/NetworkManager';
+import { ConnectLobbyOptions, networkManager } from '../network/NetworkManager';
 
 export interface EliminationInfo {
   killerName: string;
@@ -39,12 +44,19 @@ interface GameContextValue {
   toggleMode: () => void;
 
   matchPhase: MatchPhase;
+  matchSnapshot: MatchSnapshot;
+  matchSummary: MatchSummary | null;
+  lobbyOptions: ConnectLobbyOptions;
+  joinMatch: (options: ConnectLobbyOptions) => void;
+  leaveToLobby: () => void;
+
   networkStatus: NetworkStatus;
   pingMs: number | null;
-  selfTeam: 'alpha' | 'bravo';
+  selfTeam: TeamId;
   isPointerLocked: boolean;
   setIsPointerLocked: (locked: boolean) => void;
   hasEnteredArena: boolean;
+  isScoreboardOpen: boolean;
   isColliderReady: boolean;
   setIsColliderReady: (ready: boolean) => void;
 
@@ -99,11 +111,13 @@ interface GameContextValue {
 const GameContext = createContext<GameContextValue | null>(null);
 
 const INITIAL_SPAWN = CAMPUS_SPAWN_POINTS[0];
+const MATCH_DURATION_MS = 5 * 60 * 1000;
+const MATCH_SCORE_LIMIT = 25;
 
-function createInitialStats(): PlayerStats {
+function createInitialStats(name = 'VCET Cadet'): PlayerStats {
   return {
     id: 'local-player',
-    name: 'VCET Cadet',
+    name,
     health: 100,
     maxHealth: 100,
     armor: 50,
@@ -129,6 +143,21 @@ function createInitialStats(): PlayerStats {
   };
 }
 
+function createDefaultMatchSnapshot(
+  roomId = 'VCET-ARENA-1',
+  gameMode: GameModeType = 'tdm'
+): MatchSnapshot {
+  return {
+    roomId,
+    gameMode,
+    phase: 'playing',
+    matchEndsAt: Date.now() + MATCH_DURATION_MS,
+    nextMatchAt: null,
+    scoreLimit: MATCH_SCORE_LIMIT,
+    teamScores: { alpha: 0, omega: 0 },
+  };
+}
+
 function formatCoordsSnapshot(t: PlayerTransform): DebugCoordsSnapshot {
   return {
     x: Number(t.position[0].toFixed(2)),
@@ -145,14 +174,25 @@ export const GameProvider: React.FC<{
   initialMode?: AppMode;
 }> = ({ children, initialMode = 'game' }) => {
   const [mode, setModeState] = useState<AppMode>(initialMode);
-  const [matchPhase] = useState<MatchPhase>('playing');
+  const [matchPhase, setMatchPhase] = useState<MatchPhase>('lobby');
+  const [lobbyOptions, setLobbyOptions] = useState<ConnectLobbyOptions>(() => ({
+    roomId: 'VCET-ARENA-1',
+    playerName: `VCET-${Math.floor(100 + Math.random() * 900)}`,
+    gameMode: 'tdm',
+    preferredTeam: 'auto' as PreferredTeamOption,
+  }));
+  const [matchSnapshot, setMatchSnapshot] = useState<MatchSnapshot>(() =>
+    createDefaultMatchSnapshot()
+  );
+  const [matchSummary, setMatchSummary] = useState<MatchSummary | null>(null);
+
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() =>
     networkManager.getStatus()
   );
   const [pingMs, setPingMs] = useState<number | null>(() =>
     networkManager.getPingMs()
   );
-  const [selfTeam, setSelfTeam] = useState<'alpha' | 'bravo'>(() =>
+  const [selfTeam, setSelfTeam] = useState<TeamId>(() =>
     networkManager.getSelfTeam()
   );
   const [remotePlayers, setRemotePlayers] = useState<RemotePlayerState[]>(() =>
@@ -160,8 +200,11 @@ export const GameProvider: React.FC<{
   );
   const [isPointerLocked, setIsPointerLocked] = useState<boolean>(false);
   const [hasEnteredArena, setHasEnteredArena] = useState<boolean>(false);
+  const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
   const [isColliderReady, setIsColliderReady] = useState<boolean>(false);
-  const [playerStats, setPlayerStats] = useState<PlayerStats>(createInitialStats);
+  const [playerStats, setPlayerStats] = useState<PlayerStats>(() =>
+    createInitialStats(lobbyOptions.playerName)
+  );
   const [floatingDamageNumbers, setFloatingDamageNumbers] = useState<
     FloatingDamageNumber[]
   >([]);
@@ -245,7 +288,7 @@ export const GameProvider: React.FC<{
     []
   );
 
-  // Subscribe to NetworkManager status, ping, team, combat, and remote players
+  // Subscribe to NetworkManager events
   useEffect(() => {
     const unsubStatus = networkManager.onStatusChange(setNetworkStatus);
     const unsubPing = networkManager.onPingChange(setPingMs);
@@ -272,6 +315,13 @@ export const GameProvider: React.FC<{
       setTimeout(() => {
         setKillFeed((prev) => prev.filter((k) => k.id !== entry.id));
       }, 6500);
+
+      if (entry.teamScores) {
+        setMatchSnapshot((prev) => ({
+          ...prev,
+          teamScores: entry.teamScores!,
+        }));
+      }
 
       const selfId = networkManager.getLocalPlayerId();
       if (entry.killerId === selfId) {
@@ -341,8 +391,53 @@ export const GameProvider: React.FC<{
       }));
     });
 
-    const randomTag = Math.floor(100 + Math.random() * 900);
-    networkManager.connect('vcet-arena-1', `VCET-${randomTag}`);
+    const unsubMatchUpdate = networkManager.onMatchUpdate((snapshot) => {
+      setMatchSnapshot(snapshot);
+    });
+
+    const unsubMatchEnded = networkManager.onMatchEnded((event) => {
+      if (typeof document !== 'undefined' && document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+      setMatchSnapshot(event.match);
+      setMatchSummary(event.summary);
+      setMatchPhase('ended');
+      setEliminationInfo(null);
+      setIsScoreboardOpen(false);
+    });
+
+    const unsubMatchStarted = networkManager.onMatchStarted((event) => {
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+      setMatchSnapshot(event.match);
+      setMatchSummary(null);
+      setMatchPhase('playing');
+      setKillFeed([]);
+      setEliminationInfo(null);
+
+      const selfId = networkManager.getLocalPlayerId();
+      const me = event.players?.find((p) => p.id === selfId);
+      const spawnPos = me?.position || INITIAL_SPAWN.position;
+      const spawnYaw = typeof me?.yaw === 'number' ? me.yaw : INITIAL_SPAWN.yaw;
+
+      playerTransformRef.current = {
+        position: [
+          spawnPos[0],
+          spawnPos[1] + PLAYER_PHYSICS.eyeHeight,
+          spawnPos[2],
+        ],
+        feetY: spawnPos[1],
+        yaw: spawnYaw,
+        pitch: 0,
+        velocity: [0, 0, 0],
+        isGrounded: true,
+        isSprinting: false,
+      };
+
+      commitStats((prev) => createInitialStats(prev.name));
+    });
 
     return () => {
       unsubStatus();
@@ -353,6 +448,9 @@ export const GameProvider: React.FC<{
       unsubDamaged();
       unsubKilled();
       unsubRespawned();
+      unsubMatchUpdate();
+      unsubMatchEnded();
+      unsubMatchStarted();
       networkManager.disconnect();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
       if (campusColliderRef.current) {
@@ -391,6 +489,7 @@ export const GameProvider: React.FC<{
     if (nextMode === 'explorer' && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock();
     }
+    setIsScoreboardOpen(false);
     setModeState(nextMode);
   }, []);
 
@@ -399,21 +498,83 @@ export const GameProvider: React.FC<{
   }, [mode, setMode]);
 
   const requestPointerLock = useCallback(() => {
-    if (mode !== 'game') return;
+    if (mode !== 'game' || matchPhase !== 'playing') return;
     const el = canvasElementRef.current;
     if (el && document.pointerLockElement !== el) {
       try {
         const result = el.requestPointerLock?.() as unknown;
         if (result && typeof (result as Promise<void>).catch === 'function') {
-          (result as Promise<void>).catch(() => {
-            // Browser may reject lock right after ESC cooldown
-          });
+          (result as Promise<void>).catch(() => {});
         }
       } catch {
         // Ignore transient browser lock rejections
       }
     }
-  }, [mode]);
+  }, [mode, matchPhase]);
+
+  const joinMatch = useCallback(
+    (options: ConnectLobbyOptions) => {
+      const cleanName = options.playerName.trim() || 'VCET Cadet';
+      const cleanRoom = (options.roomId.trim() || 'VCET-ARENA-1').toUpperCase();
+      const normalized: ConnectLobbyOptions = {
+        ...options,
+        playerName: cleanName,
+        roomId: cleanRoom,
+      };
+      setLobbyOptions(normalized);
+      setMatchSummary(null);
+      setKillFeed([]);
+      setEliminationInfo(null);
+      setMatchSnapshot(createDefaultMatchSnapshot(cleanRoom, normalized.gameMode));
+
+      const freshStats = createInitialStats(cleanName);
+      playerStatsRef.current = freshStats;
+      setPlayerStats(freshStats);
+
+      const spawn = INITIAL_SPAWN;
+      playerTransformRef.current = {
+        position: [
+          spawn.position[0],
+          spawn.position[1] + PLAYER_PHYSICS.eyeHeight,
+          spawn.position[2],
+        ],
+        feetY: spawn.position[1],
+        yaw: spawn.yaw,
+        pitch: 0,
+        velocity: [0, 0, 0],
+        isGrounded: true,
+        isSprinting: false,
+      };
+
+      setMatchPhase('playing');
+      networkManager.connect(normalized);
+
+      const el = canvasElementRef.current;
+      if (el && document.pointerLockElement !== el) {
+        try {
+          const res = el.requestPointerLock?.() as unknown;
+          if (res && typeof (res as Promise<void>).catch === 'function') {
+            (res as Promise<void>).catch(() => {});
+          }
+        } catch {
+          // Ignore lock rejection
+        }
+      }
+    },
+    []
+  );
+
+  const leaveToLobby = useCallback(() => {
+    if (typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+    networkManager.disconnect();
+    setHasEnteredArena(false);
+    setIsScoreboardOpen(false);
+    setMatchSummary(null);
+    setEliminationInfo(null);
+    setMatchPhase('lobby');
+  }, []);
 
   const logCurrentCoords = useCallback(() => {
     const snap = formatCoordsSnapshot(playerTransformRef.current);
@@ -454,7 +615,7 @@ export const GameProvider: React.FC<{
 
   const reloadWeapon = useCallback(() => {
     const prev = playerStatsRef.current;
-    if (!prev.isAlive || prev.isReloading) return;
+    if (!prev.isAlive || prev.isReloading || matchPhase !== 'playing') return;
 
     const weapon = WEAPONS[prev.activeWeaponId];
     const currentMag = prev.magAmmo[prev.activeWeaponId];
@@ -496,9 +657,10 @@ export const GameProvider: React.FC<{
       });
       reloadTimerRef.current = null;
     }, weapon.reloadTimeMs);
-  }, [commitStats]);
+  }, [commitStats, matchPhase]);
 
   const fireWeapon = useCallback((): boolean => {
+    if (matchPhase !== 'playing') return false;
     const prev = playerStatsRef.current;
     if (!prev.isAlive || prev.isReloading) return false;
 
@@ -528,7 +690,7 @@ export const GameProvider: React.FC<{
     }));
 
     return true;
-  }, [commitStats, reloadWeapon]);
+  }, [commitStats, matchPhase, reloadWeapon]);
 
   const respawnPlayer = useCallback(() => {
     if (reloadTimerRef.current) {
@@ -553,12 +715,15 @@ export const GameProvider: React.FC<{
       isSprinting: false,
     };
     setEliminationInfo(null);
-    const resetStats = createInitialStats();
-    playerStatsRef.current = resetStats;
-    setPlayerStats(resetStats);
-  }, []);
+    commitStats((prev) => ({
+      ...createInitialStats(prev.name),
+      kills: prev.kills,
+      deaths: prev.deaths,
+      score: prev.score,
+    }));
+  }, [commitStats]);
 
-  // Global keyboard shortcuts for weapon switching, reload, and debug toggle (P) in Game Mode
+  // Global keyboard shortcuts for weapon switching, reload, debug toggle (P), and Tab scoreboard
   useEffect(() => {
     if (mode !== 'game') return;
 
@@ -566,7 +731,14 @@ export const GameProvider: React.FC<{
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
-      if (e.repeat) return;
+
+      if (e.code === 'Tab' && matchPhase === 'playing') {
+        e.preventDefault();
+        setIsScoreboardOpen(true);
+        return;
+      }
+
+      if (e.repeat || matchPhase !== 'playing') return;
 
       if (e.code === 'Digit1') switchWeapon('rifle');
       if (e.code === 'Digit2') switchWeapon('smg');
@@ -575,9 +747,26 @@ export const GameProvider: React.FC<{
       if (e.code === 'KeyP') toggleDebugCoords();
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        setIsScoreboardOpen(false);
+      }
+    };
+
+    const handleBlur = () => {
+      setIsScoreboardOpen(false);
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mode, switchWeapon, reloadWeapon, toggleDebugCoords]);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [mode, matchPhase, switchWeapon, reloadWeapon, toggleDebugCoords]);
 
   const value = useMemo<GameContextValue>(
     () => ({
@@ -585,12 +774,18 @@ export const GameProvider: React.FC<{
       setMode,
       toggleMode,
       matchPhase,
+      matchSnapshot,
+      matchSummary,
+      lobbyOptions,
+      joinMatch,
+      leaveToLobby,
       networkStatus,
       pingMs,
       selfTeam,
       isPointerLocked,
       setIsPointerLocked,
       hasEnteredArena,
+      isScoreboardOpen,
       isColliderReady,
       setIsColliderReady,
       canvasElementRef,
@@ -624,11 +819,17 @@ export const GameProvider: React.FC<{
       setMode,
       toggleMode,
       matchPhase,
+      matchSnapshot,
+      matchSummary,
+      lobbyOptions,
+      joinMatch,
+      leaveToLobby,
       networkStatus,
       pingMs,
       selfTeam,
       isPointerLocked,
       hasEnteredArena,
+      isScoreboardOpen,
       isColliderReady,
       registerRemoteHitbox,
       unregisterRemoteHitbox,

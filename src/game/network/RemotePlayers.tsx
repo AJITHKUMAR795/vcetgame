@@ -42,9 +42,10 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
   const stridePhaseRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
 
-  const isBravo = player.team === 'bravo';
-  const armorColor = isBravo ? '#b91c1c' : '#0369a1';
-  const accentColor = isBravo ? '#fb923c' : '#38bdf8';
+  const isOmega = player.team === 'omega';
+  const isFfa = player.team === 'ffa';
+  const armorColor = isFfa ? '#7c3aed' : isOmega ? '#b91c1c' : '#0369a1';
+  const accentColor = isFfa ? '#e879f9' : isOmega ? '#fb923c' : '#38bdf8';
   const hpRatio = Math.max(0, Math.min(1, player.health / (player.maxHealth || 100)));
 
   // Register accurate body and headshot hitboxes for hitscan raycasting
