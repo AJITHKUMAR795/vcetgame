@@ -1,10 +1,6 @@
 import * as THREE from 'three';
-import {
-  MeshBVH,
-  SAH,
-  StaticGeometryGenerator,
-  ExtendedTriangle,
-} from 'three-mesh-bvh';
+import { MeshBVH, SAH, ExtendedTriangle } from 'three-mesh-bvh';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface CapsuleResolveResult {
   grounded: boolean;
@@ -45,7 +41,7 @@ export class CampusCollider {
   static fromObject3D(root: THREE.Object3D): CampusCollider {
     root.updateMatrixWorld(true);
 
-    const meshes: THREE.Mesh[] = [];
+    const geometries: THREE.BufferGeometry[] = [];
     const boundaryBoxes: THREE.Box3[] = [];
 
     root.traverse((obj) => {
@@ -58,16 +54,36 @@ export class CampusCollider {
         return;
       }
 
-      if (!obj.userData?.noBulletHit) {
-        meshes.push(obj);
+      if (obj.userData?.noBulletHit) return;
+
+      const raw = obj.geometry as THREE.BufferGeometry;
+      const posAttr = raw.getAttribute('position');
+      if (!posAttr || posAttr.count === 0) return;
+
+      // Normalize every geometry to non-indexed position-only world space
+      const normalized = raw.index ? raw.toNonIndexed() : raw.clone();
+      for (const attrName of Object.keys(normalized.attributes)) {
+        if (attrName !== 'position') {
+          normalized.deleteAttribute(attrName);
+        }
       }
+      normalized.morphAttributes = {};
+      normalized.applyMatrix4(obj.matrixWorld);
+      geometries.push(normalized);
     });
 
-    const generator = new StaticGeometryGenerator(meshes);
-    generator.attributes = ['position'];
-    generator.applyWorldTransforms = true;
+    if (geometries.length === 0) {
+      const fallbackGround = new THREE.PlaneGeometry(480, 520);
+      fallbackGround.rotateX(-Math.PI / 2);
+      geometries.push(fallbackGround.toNonIndexed());
+      fallbackGround.dispose();
+    }
 
-    const mergedGeometry = generator.generate();
+    const mergedGeometry = mergeGeometries(geometries, false);
+    for (let i = 0; i < geometries.length; i++) {
+      geometries[i].dispose();
+    }
+
     const bvh = new MeshBVH(mergedGeometry, {
       strategy: SAH,
       maxLeafTris: 10,
