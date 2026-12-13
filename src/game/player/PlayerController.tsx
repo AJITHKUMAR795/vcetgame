@@ -350,13 +350,14 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       });
     }
 
-    // 7. Throttled multiplayer state sync (~20Hz)
-    if (now - lastNetSyncRef.current >= 50) {
+    // 7. Throttled multiplayer state sync (25 ticks/sec)
+    if (now - lastNetSyncRef.current >= 40) {
       lastNetSyncRef.current = now;
       networkManager.sendPlayerState(
         t,
         playerStats.activeWeaponId,
-        playerStats.health
+        playerStats.health,
+        playerStats.isAlive
       );
     }
   });

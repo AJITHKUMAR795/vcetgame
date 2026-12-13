@@ -31,6 +31,8 @@ interface GameContextValue {
 
   matchPhase: MatchPhase;
   networkStatus: NetworkStatus;
+  pingMs: number | null;
+  selfTeam: 'alpha' | 'bravo';
   isPointerLocked: boolean;
   setIsPointerLocked: (locked: boolean) => void;
   hasEnteredArena: boolean;
@@ -115,6 +117,12 @@ export const GameProvider: React.FC<{
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(() =>
     networkManager.getStatus()
   );
+  const [pingMs, setPingMs] = useState<number | null>(() =>
+    networkManager.getPingMs()
+  );
+  const [selfTeam, setSelfTeam] = useState<'alpha' | 'bravo'>(() =>
+    networkManager.getSelfTeam()
+  );
   const [remotePlayers, setRemotePlayers] = useState<RemotePlayerState[]>(() =>
     networkManager.getRemotePlayers()
   );
@@ -165,15 +173,21 @@ export const GameProvider: React.FC<{
     setPlayerStats(next);
   }, []);
 
-  // Subscribe to NetworkManager status and remote players
+  // Subscribe to NetworkManager status, ping, team, and remote players
   useEffect(() => {
     const unsubStatus = networkManager.onStatusChange(setNetworkStatus);
+    const unsubPing = networkManager.onPingChange(setPingMs);
+    const unsubTeam = networkManager.onSelfTeamChange(setSelfTeam);
     const unsubPlayers = networkManager.onPlayersUpdate(setRemotePlayers);
-    networkManager.connect('vcet-arena-1', 'VCET Cadet');
+    const randomTag = Math.floor(100 + Math.random() * 900);
+    networkManager.connect('vcet-arena-1', `VCET-${randomTag}`);
 
     return () => {
       unsubStatus();
+      unsubPing();
+      unsubTeam();
       unsubPlayers();
+      networkManager.disconnect();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
       if (campusColliderRef.current) {
         campusColliderRef.current.dispose();
@@ -405,6 +419,8 @@ export const GameProvider: React.FC<{
       toggleMode,
       matchPhase,
       networkStatus,
+      pingMs,
+      selfTeam,
       isPointerLocked,
       setIsPointerLocked,
       hasEnteredArena,
@@ -433,6 +449,8 @@ export const GameProvider: React.FC<{
       toggleMode,
       matchPhase,
       networkStatus,
+      pingMs,
+      selfTeam,
       isPointerLocked,
       hasEnteredArena,
       isColliderReady,

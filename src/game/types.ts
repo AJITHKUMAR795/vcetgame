@@ -79,6 +79,7 @@ export interface ShootEvent {
   shooterId: string;
   origin: Vec3;
   direction: Vec3;
+  hitPoint?: Vec3;
   weaponId: WeaponId;
   timestamp: number;
 }

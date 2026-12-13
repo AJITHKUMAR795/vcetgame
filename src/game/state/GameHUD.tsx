@@ -99,6 +99,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     playerStats,
     remotePlayers,
     networkStatus,
+    pingMs,
+    selfTeam,
     isPointerLocked,
     hasEnteredArena,
     isColliderReady,
@@ -217,22 +219,64 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Network Status & Match Telemetry */}
+        {/* Top-Right: Connection Status, Ping/Latency & Match Telemetry */}
         <div className="pointer-events-auto flex items-center gap-2">
           <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                networkStatus === 'connected'
+                  ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                  : networkStatus === 'connecting'
+                  ? 'bg-amber-400 animate-pulse'
+                  : 'bg-rose-400'
+              }`}
+            />
             {networkStatus === 'connected' ? (
               <Wifi className="w-3.5 h-3.5 text-emerald-400" />
             ) : (
               <WifiOff className="w-3.5 h-3.5 text-amber-400" />
             )}
-            <span className="font-semibold text-slate-200 capitalize">
-              {networkStatus === 'offline-practice' ? 'Offline Arena' : networkStatus}
+            <span className="font-semibold text-slate-200">
+              {networkStatus === 'connected'
+                ? 'Live'
+                : networkStatus === 'connecting'
+                ? 'Connecting'
+                : 'Offline'}
+            </span>
+            <span className="text-slate-600">|</span>
+            <span
+              className={`font-mono font-bold ${
+                pingMs === null
+                  ? 'text-slate-400'
+                  : pingMs < 60
+                  ? 'text-emerald-400'
+                  : pingMs < 140
+                  ? 'text-amber-400'
+                  : 'text-rose-400'
+              }`}
+              title="Network Round-Trip Latency"
+            >
+              {pingMs !== null ? `${pingMs}ms` : '--ms'}
             </span>
             <span className="text-slate-600">|</span>
             <Users className="w-3.5 h-3.5 text-sky-400" />
             <span className="font-mono font-bold text-white">
               {remotePlayers.length + 1}
             </span>
+            {networkStatus === 'connected' && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${
+                    selfTeam === 'bravo'
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                      : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                  }`}
+                >
+                  {selfTeam}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="hidden sm:flex items-center gap-3 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs font-mono">

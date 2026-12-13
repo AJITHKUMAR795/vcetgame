@@ -1,56 +1,329 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { useGame } from '../state/GameContext';
+import { networkManager } from './NetworkManager';
+import { RemotePlayerState, ShootEvent } from '../types';
+import { WEAPONS } from '../weapons/weaponsConfig';
+
+const REMOTE_TRACER_POOL = 16;
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _targetPos = new THREE.Vector3();
+const _delta = new THREE.Vector3();
+const _mid = new THREE.Vector3();
+const _end = new THREE.Vector3();
+const _start = new THREE.Vector3();
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+interface RemoteAvatarProps {
+  player: RemotePlayerState;
+}
+
+const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
+  const rootRef = useRef<THREE.Group>(null);
+  const headRef = useRef<THREE.Group>(null);
+  const weaponRef = useRef<THREE.Group>(null);
+  const leftLegRef = useRef<THREE.Mesh>(null);
+  const rightLegRef = useRef<THREE.Mesh>(null);
+  const stridePhaseRef = useRef<number>(0);
+  const initializedRef = useRef<boolean>(false);
+
+  const isBravo = player.team === 'bravo';
+  const armorColor = isBravo ? '#b91c1c' : '#0369a1';
+  const accentColor = isBravo ? '#fb923c' : '#38bdf8';
+  const hpRatio = Math.max(0, Math.min(1, player.health / (player.maxHealth || 100)));
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const root = rootRef.current;
+    if (!root) return;
+
+    const latest = networkManager.getRemotePlayerById(player.id) || player;
+    _targetPos.set(latest.position[0], latest.position[1], latest.position[2]);
+
+    if (!initializedRef.current) {
+      root.position.copy(_targetPos);
+      root.rotation.y = latest.yaw;
+      initializedRef.current = true;
+      return;
+    }
+
+    const distSq = root.position.distanceToSquared(_targetPos);
+    if (distSq > 225) {
+      // Snap on respawn / long teleport
+      root.position.copy(_targetPos);
+    } else {
+      const posAlpha = 1 - Math.exp(-16 * dt);
+      root.position.lerp(_targetPos, posAlpha);
+    }
+
+    const rotAlpha = 1 - Math.exp(-18 * dt);
+    root.rotation.y = lerpAngle(root.rotation.y, latest.yaw, rotAlpha);
+
+    if (headRef.current) {
+      headRef.current.rotation.x = THREE.MathUtils.lerp(
+        headRef.current.rotation.x,
+        latest.pitch,
+        rotAlpha
+      );
+    }
+    if (weaponRef.current) {
+      weaponRef.current.rotation.x = THREE.MathUtils.lerp(
+        weaponRef.current.rotation.x,
+        latest.pitch,
+        rotAlpha
+      );
+    }
+
+    // Subtle leg stride animation proportional to horizontal motion
+    const moveDist = Math.hypot(
+      _targetPos.x - root.position.x,
+      _targetPos.z - root.position.z
+    );
+    if (moveDist > 0.03) {
+      stridePhaseRef.current += dt * 12;
+      const swing = Math.sin(stridePhaseRef.current) * 0.45;
+      if (leftLegRef.current) leftLegRef.current.rotation.x = swing;
+      if (rightLegRef.current) rightLegRef.current.rotation.x = -swing;
+    } else {
+      if (leftLegRef.current) {
+        leftLegRef.current.rotation.x = THREE.MathUtils.lerp(
+          leftLegRef.current.rotation.x,
+          0,
+          1 - Math.exp(-12 * dt)
+        );
+      }
+      if (rightLegRef.current) {
+        rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
+          rightLegRef.current.rotation.x,
+          0,
+          1 - Math.exp(-12 * dt)
+        );
+      }
+    }
+  });
+
+  return (
+    <group ref={rootRef} name={`remote-player-${player.id}`}>
+      {/* Left & Right Armored Legs */}
+      <mesh ref={leftLegRef} position={[-0.14, 0.38, 0]} castShadow>
+        <boxGeometry args={[0.18, 0.72, 0.2]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.6} metalness={0.3} />
+      </mesh>
+      <mesh ref={rightLegRef} position={[0.14, 0.38, 0]} castShadow>
+        <boxGeometry args={[0.18, 0.72, 0.2]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.6} metalness={0.3} />
+      </mesh>
+
+      {/* Armored Torso */}
+      <mesh position={[0, 1.04, 0]} castShadow>
+        <boxGeometry args={[0.52, 0.64, 0.32]} />
+        <meshStandardMaterial color={armorColor} roughness={0.42} metalness={0.45} />
+      </mesh>
+
+      {/* Glowing Chest Power Core */}
+      <mesh position={[0, 1.1, -0.17]}>
+        <boxGeometry args={[0.16, 0.16, 0.03]} />
+        <meshStandardMaterial
+          color={accentColor}
+          emissive={accentColor}
+          emissiveIntensity={1.2}
+        />
+      </mesh>
+
+      {/* Shoulder Pauldrons */}
+      {[-0.33, 0.33].map((sx, idx) => (
+        <mesh key={`pauldron-${idx}`} position={[sx, 1.26, 0]} castShadow>
+          <boxGeometry args={[0.16, 0.2, 0.28]} />
+          <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.6} />
+        </mesh>
+      ))}
+
+      {/* Helmeted Head & Glowing Visor */}
+      <group ref={headRef} position={[0, 1.56, 0]}>
+        <mesh castShadow>
+          <boxGeometry args={[0.34, 0.34, 0.36]} />
+          <meshStandardMaterial color={armorColor} roughness={0.38} metalness={0.5} />
+        </mesh>
+        {/* Visor Slit (Faces -Z forward) */}
+        <mesh position={[0, 0.02, -0.185]}>
+          <boxGeometry args={[0.26, 0.1, 0.03]} />
+          <meshStandardMaterial
+            color={accentColor}
+            emissive={accentColor}
+            emissiveIntensity={1.4}
+          />
+        </mesh>
+      </group>
+
+      {/* Held Tactical Rifle */}
+      <group ref={weaponRef} position={[0.28, 1.08, -0.14]}>
+        <mesh position={[0, 0, -0.18]}>
+          <boxGeometry args={[0.08, 0.1, 0.56]} />
+          <meshStandardMaterial color="#0f172a" metalness={0.75} roughness={0.3} />
+        </mesh>
+        <mesh position={[0, 0.06, -0.2]}>
+          <boxGeometry args={[0.03, 0.02, 0.36]} />
+          <meshStandardMaterial
+            color={accentColor}
+            emissive={accentColor}
+            emissiveIntensity={0.9}
+          />
+        </mesh>
+      </group>
+
+      {/* Floating Nametag & Health Bar */}
+      <Html position={[0, 2.18, 0]} center distanceFactor={24} occlude={false}>
+        <div className="px-2.5 py-1 rounded-lg bg-slate-950/90 border border-slate-700/80 text-[10px] text-white font-bold whitespace-nowrap pointer-events-none shadow-lg">
+          <div className="flex items-center justify-center gap-1.5 mb-1">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: accentColor }}
+            />
+            <span>{player.name}</span>
+          </div>
+          <div className="w-20 h-1 bg-slate-800 rounded-full overflow-hidden">
+            <div
+              className="h-full transition-all duration-150"
+              style={{
+                width: `${hpRatio * 100}%`,
+                backgroundColor: accentColor,
+              }}
+            />
+          </div>
+        </div>
+      </Html>
+    </group>
+  );
+};
+
+interface RemoteTracerSlot {
+  active: boolean;
+  age: number;
+  maxAge: number;
+}
 
 export const RemotePlayers: React.FC = () => {
   const { remotePlayers } = useGame();
 
-  if (remotePlayers.length === 0) return null;
+  const tracerMeshesRef = useRef<(THREE.Mesh | null)[]>([]);
+  const tracerSlotsRef = useRef<RemoteTracerSlot[]>(
+    Array.from({ length: REMOTE_TRACER_POOL }, () => ({
+      active: false,
+      age: 0,
+      maxAge: 0.12,
+    }))
+  );
+  const tracerCursorRef = useRef(0);
+
+  const tracerGeo = useMemo(
+    () => new THREE.CylinderGeometry(0.022, 0.022, 1, 6, 1, true),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      tracerGeo.dispose();
+    };
+  }, [tracerGeo]);
+
+  // Spawn visual tracer when a remote peer fires
+  useEffect(() => {
+    const unsub = networkManager.onShootEvent((event: ShootEvent) => {
+      const idx = tracerCursorRef.current;
+      tracerCursorRef.current = (idx + 1) % REMOTE_TRACER_POOL;
+      const mesh = tracerMeshesRef.current[idx];
+      const slot = tracerSlotsRef.current[idx];
+      if (!mesh || !slot) return;
+
+      _start.set(event.origin[0], event.origin[1] - 0.12, event.origin[2]);
+      if (event.hitPoint) {
+        _end.set(event.hitPoint[0], event.hitPoint[1], event.hitPoint[2]);
+      } else {
+        _end
+          .set(event.direction[0], event.direction[1], event.direction[2])
+          .normalize()
+          .multiplyScalar(120)
+          .add(_start);
+      }
+
+      _delta.subVectors(_end, _start);
+      const dist = _delta.length();
+      if (dist < 0.1) return;
+
+      _mid.addVectors(_start, _end).multiplyScalar(0.5);
+      mesh.position.copy(_mid);
+      mesh.scale.set(1, dist, 1);
+      mesh.quaternion.setFromUnitVectors(_upAxis, _delta.divideScalar(dist));
+
+      const weapon = WEAPONS[event.weaponId] || WEAPONS.rifle;
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      mat.color.set(weapon.color);
+      mat.opacity = 0.9;
+
+      mesh.visible = true;
+      slot.active = true;
+      slot.age = 0;
+      slot.maxAge = 0.12;
+    });
+
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    for (let i = 0; i < REMOTE_TRACER_POOL; i++) {
+      const slot = tracerSlotsRef.current[i];
+      const mesh = tracerMeshesRef.current[i];
+      if (!slot.active || !mesh) continue;
+
+      slot.age += dt;
+      if (slot.age >= slot.maxAge) {
+        slot.active = false;
+        mesh.visible = false;
+      } else {
+        (mesh.material as THREE.MeshBasicMaterial).opacity =
+          (1 - slot.age / slot.maxAge) * 0.9;
+      }
+    }
+  });
 
   return (
-    <group>
-      {remotePlayers.map((player) => {
-        if (!player.isAlive) return null;
-        const hpRatio = Math.max(0, Math.min(1, player.health / player.maxHealth));
+    <group name="remote-players-layer">
+      {remotePlayers.map((player) =>
+        player.isAlive ? <RemoteAvatar key={player.id} player={player} /> : null
+      )}
 
-        return (
-          <group
-            key={player.id}
-            position={player.position}
-            rotation={[0, player.yaw, 0]}
-          >
-            {/* Torso */}
-            <mesh position={[0, 0.95, 0]} castShadow>
-              <capsuleGeometry args={[0.32, 0.85, 6, 12]} />
-              <meshStandardMaterial
-                color={player.team === 'bravo' ? '#ef4444' : '#38bdf8'}
-                roughness={0.5}
-              />
-            </mesh>
-
-            {/* Head */}
-            <mesh position={[0, 1.65, 0]} castShadow>
-              <sphereGeometry args={[0.24, 12, 12]} />
-              <meshStandardMaterial color="#e2e8f0" roughness={0.6} />
-            </mesh>
-
-            {/* Floating Name & HP Bar */}
-            <Html position={[0, 2.25, 0]} center distanceFactor={25}>
-              <div className="px-2 py-1 rounded-md bg-slate-950/85 border border-slate-700 text-[10px] text-white font-semibold whitespace-nowrap pointer-events-none">
-                <div className="text-center mb-0.5">{player.name}</div>
-                <div className="w-16 h-1 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-400"
-                    style={{ width: `${hpRatio * 100}%` }}
-                  />
-                </div>
-              </div>
-            </Html>
-          </group>
-        );
-      })}
+      {/* Remote Player Bullet Tracers */}
+      {Array.from({ length: REMOTE_TRACER_POOL }).map((_, i) => (
+        <mesh
+          key={`remote-tracer-${i}`}
+          ref={(el) => {
+            tracerMeshesRef.current[i] = el;
+          }}
+          geometry={tracerGeo}
+          visible={false}
+          frustumCulled={false}
+        >
+          <meshBasicMaterial
+            color="#38bdf8"
+            transparent
+            opacity={0.9}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
     </group>
   );
 };

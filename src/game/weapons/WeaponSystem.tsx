@@ -325,8 +325,9 @@ export const WeaponSystem: React.FC = () => {
 
     networkManager.sendShootEvent({
       shooterId: networkManager.getLocalPlayerId(),
-      origin: [_rayOrigin.x, _rayOrigin.y, _rayOrigin.z],
+      origin: [_muzzleWorld.x, _muzzleWorld.y, _muzzleWorld.z],
       direction: [_rayDir.x, _rayDir.y, _rayDir.z],
+      hitPoint: [_hitPoint.x, _hitPoint.y, _hitPoint.z],
       weaponId: playerStats.activeWeaponId,
       timestamp: Date.now(),
     });
