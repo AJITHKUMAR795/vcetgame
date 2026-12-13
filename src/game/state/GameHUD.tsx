@@ -12,6 +12,8 @@ import {
   MapPin,
   RotateCcw,
   Play,
+  Skull,
+  Crosshair,
 } from 'lucide-react';
 import { useGame } from './GameContext';
 import { ModeToggle } from './ModeToggle';
@@ -24,11 +26,12 @@ interface GameHUDProps {
 }
 
 const DynamicCrosshair: React.FC<{ isReloading: boolean }> = ({ isReloading }) => {
-  const { crosshairSpreadRef } = useGame();
+  const { crosshairSpreadRef, hitmarkerRef } = useGame();
   const topRef = useRef<HTMLSpanElement>(null);
   const bottomRef = useRef<HTMLSpanElement>(null);
   const leftRef = useRef<HTMLSpanElement>(null);
   const rightRef = useRef<HTMLSpanElement>(null);
+  const hitmarkerBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let rafId = 0;
@@ -57,18 +60,34 @@ const DynamicCrosshair: React.FC<{ isReloading: boolean }> = ({ isReloading }) =
         rightRef.current.style.transform = `translate(${gap}px, -50%)`;
       }
 
+      // Hitmarker flash (white for body, red for headshot)
+      if (hitmarkerBoxRef.current) {
+        const elapsed = now - hitmarkerRef.current.triggeredAt;
+        if (hitmarkerRef.current.triggeredAt > 0 && elapsed < 190) {
+          const alpha = 1 - elapsed / 190;
+          const isHead = hitmarkerRef.current.isHeadshot;
+          const scale = isHead ? 1.25 - (elapsed / 190) * 0.2 : 1.0;
+          hitmarkerBoxRef.current.style.opacity = String(alpha);
+          hitmarkerBoxRef.current.style.transform = `translate(-50%, -50%) scale(${scale})`;
+          hitmarkerBoxRef.current.style.color = isHead ? '#ef4444' : '#ffffff';
+        } else {
+          hitmarkerBoxRef.current.style.opacity = '0';
+        }
+      }
+
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [crosshairSpreadRef, isReloading]);
+  }, [crosshairSpreadRef, hitmarkerRef, isReloading]);
 
   return (
     <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
       <div className="relative w-16 h-16">
         {/* Center Dot */}
         <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+
         {/* Dynamic Expanding Ticks */}
         <span
           ref={topRef}
@@ -86,8 +105,64 @@ const DynamicCrosshair: React.FC<{ isReloading: boolean }> = ({ isReloading }) =
           ref={rightRef}
           className="absolute left-1/2 top-1/2 h-0.5 w-2.5 bg-white/90 rounded-full shadow-[0_0_4px_rgba(0,0,0,0.8)]"
         />
+
+        {/* Hitmarker X Ticks */}
+        <div
+          ref={hitmarkerBoxRef}
+          className="absolute left-1/2 top-1/2 w-7 h-7 opacity-0 pointer-events-none"
+        >
+          <span className="absolute left-1/2 top-1/2 w-2.5 h-0.5 bg-current rounded-full -translate-x-[115%] -translate-y-[115%] rotate-45 shadow-[0_0_6px_currentColor]" />
+          <span className="absolute left-1/2 top-1/2 w-2.5 h-0.5 bg-current rounded-full translate-x-[15%] -translate-y-[115%] -rotate-45 shadow-[0_0_6px_currentColor]" />
+          <span className="absolute left-1/2 top-1/2 w-2.5 h-0.5 bg-current rounded-full -translate-x-[115%] translate-y-[15%] -rotate-45 shadow-[0_0_6px_currentColor]" />
+          <span className="absolute left-1/2 top-1/2 w-2.5 h-0.5 bg-current rounded-full translate-x-[15%] translate-y-[15%] rotate-45 shadow-[0_0_6px_currentColor]" />
+        </div>
       </div>
     </div>
+  );
+};
+
+const DamageVignette: React.FC<{ health: number; isAlive: boolean }> = ({
+  health,
+  isAlive,
+}) => {
+  const { damageFlashRef } = useGame();
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      if (overlayRef.current) {
+        const elapsed = now - damageFlashRef.current.triggeredAt;
+        let flashOpacity = 0;
+        if (damageFlashRef.current.triggeredAt > 0 && elapsed < 480) {
+          flashOpacity = (1 - elapsed / 480) * 0.85;
+        }
+        const lowHpBase = !isAlive
+          ? 0.6
+          : health <= 35
+          ? 0.25 + Math.sin(now * 0.008) * 0.1
+          : 0;
+        overlayRef.current.style.opacity = String(
+          Math.max(flashOpacity, lowHpBase)
+        );
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [damageFlashRef, health, isAlive]);
+
+  return (
+    <div
+      ref={overlayRef}
+      className="fixed inset-0 pointer-events-none opacity-0"
+      style={{
+        background:
+          'radial-gradient(circle at center, transparent 42%, rgba(220, 38, 38, 0.72) 100%)',
+      }}
+    />
   );
 };
 
@@ -106,6 +181,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     isColliderReady,
     isDebugCoordsEnabled,
     debugCoords,
+    floatingDamageNumbers,
+    killFeed,
+    eliminationInfo,
     logCurrentCoords,
     requestPointerLock,
     switchWeapon,
@@ -115,6 +193,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const [reloadProgress, setReloadProgress] = useState(0);
   const [reloadRemainingSec, setReloadRemainingSec] = useState(0);
+  const [respawnCountdown, setRespawnCountdown] = useState(0);
 
   const activeWeapon = WEAPONS[playerStats.activeWeaponId];
   const magCount = playerStats.magAmmo[playerStats.activeWeaponId];
@@ -147,10 +226,50 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     playerStats.reloadDurationMs,
   ]);
 
+  useEffect(() => {
+    if (!eliminationInfo) {
+      setRespawnCountdown(0);
+      return;
+    }
+    const updateTimer = () => {
+      const rem = Math.max(0, (eliminationInfo.respawnAt - Date.now()) / 1000);
+      setRespawnCountdown(rem);
+    };
+    updateTimer();
+    const id = setInterval(updateTimer, 100);
+    return () => clearInterval(id);
+  }, [eliminationInfo]);
+
   const isLowAmmo = magCount > 0 && magCount <= Math.ceil(activeWeapon.magSize * 0.3);
 
   return (
     <div className="fixed inset-0 z-30 pointer-events-none select-none font-sans">
+      {/* Red Damage Vignette Flash */}
+      <DamageVignette health={playerStats.health} isAlive={playerStats.isAlive} />
+
+      {/* Floating Damage Numbers */}
+      {floatingDamageNumbers.map((dmg) => (
+        <div
+          key={dmg.id}
+          className={`fixed pointer-events-none font-mono font-black tracking-tight animate-damage-float drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] ${
+            dmg.isHeadshot
+              ? 'text-lg text-rose-400'
+              : 'text-sm text-white'
+          }`}
+          style={{
+            left: `${dmg.xPct}%`,
+            top: `${dmg.yPct}%`,
+          }}
+        >
+          -{dmg.damage}
+          {dmg.isHeadshot && (
+            <span className="ml-1 text-[10px] font-extrabold uppercase text-amber-300">
+              HEADSHOT
+            </span>
+          )}
+        </div>
+      ))}
+
       {/* Top Bar */}
       <div className="flex items-start justify-between p-4 gap-3">
         {/* Top-Left: Arena Branding + Mode Switcher + Solar Time + Debug Coords */}
@@ -219,86 +338,150 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Connection Status, Ping/Latency & Match Telemetry */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                networkStatus === 'connected'
-                  ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+        {/* Top-Right: Connection Status, Ping/Latency, Telemetry & Kill Feed */}
+        <div className="flex flex-col items-end gap-2">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  networkStatus === 'connected'
+                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                    : networkStatus === 'connecting'
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-rose-400'
+                }`}
+              />
+              {networkStatus === 'connected' ? (
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span className="font-semibold text-slate-200">
+                {networkStatus === 'connected'
+                  ? 'Live'
                   : networkStatus === 'connecting'
-                  ? 'bg-amber-400 animate-pulse'
-                  : 'bg-rose-400'
-              }`}
-            />
-            {networkStatus === 'connected' ? (
-              <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-            ) : (
-              <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-            )}
-            <span className="font-semibold text-slate-200">
-              {networkStatus === 'connected'
-                ? 'Live'
-                : networkStatus === 'connecting'
-                ? 'Connecting'
-                : 'Offline'}
-            </span>
-            <span className="text-slate-600">|</span>
-            <span
-              className={`font-mono font-bold ${
-                pingMs === null
-                  ? 'text-slate-400'
-                  : pingMs < 60
-                  ? 'text-emerald-400'
-                  : pingMs < 140
-                  ? 'text-amber-400'
-                  : 'text-rose-400'
-              }`}
-              title="Network Round-Trip Latency"
-            >
-              {pingMs !== null ? `${pingMs}ms` : '--ms'}
-            </span>
-            <span className="text-slate-600">|</span>
-            <Users className="w-3.5 h-3.5 text-sky-400" />
-            <span className="font-mono font-bold text-white">
-              {remotePlayers.length + 1}
-            </span>
-            {networkStatus === 'connected' && (
-              <>
-                <span className="text-slate-600">|</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${
-                    selfTeam === 'bravo'
-                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                      : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                  }`}
-                >
-                  {selfTeam}
-                </span>
-              </>
-            )}
+                  ? 'Connecting'
+                  : 'Offline'}
+              </span>
+              <span className="text-slate-600">|</span>
+              <span
+                className={`font-mono font-bold ${
+                  pingMs === null
+                    ? 'text-slate-400'
+                    : pingMs < 60
+                    ? 'text-emerald-400'
+                    : pingMs < 140
+                    ? 'text-amber-400'
+                    : 'text-rose-400'
+                }`}
+                title="Network Round-Trip Latency"
+              >
+                {pingMs !== null ? `${pingMs}ms` : '--ms'}
+              </span>
+              <span className="text-slate-600">|</span>
+              <Users className="w-3.5 h-3.5 text-sky-400" />
+              <span className="font-mono font-bold text-white">
+                {remotePlayers.length + 1}
+              </span>
+              {networkStatus === 'connected' && (
+                <>
+                  <span className="text-slate-600">|</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${
+                      selfTeam === 'bravo'
+                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                        : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                    }`}
+                  >
+                    {selfTeam}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="hidden sm:flex items-center gap-3 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs font-mono">
+              <div>
+                <span className="text-slate-400">K </span>
+                <span className="text-emerald-400 font-bold">{playerStats.kills}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">D </span>
+                <span className="text-rose-400 font-bold">{playerStats.deaths}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">PTS </span>
+                <span className="text-amber-400 font-bold">{playerStats.score}</span>
+              </div>
+            </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-3 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs font-mono">
-            <div>
-              <span className="text-slate-400">K </span>
-              <span className="text-emerald-400 font-bold">{playerStats.kills}</span>
+          {/* Top-Right Kill Feed */}
+          {killFeed.length > 0 && (
+            <div className="flex flex-col items-end gap-1.5 mt-1">
+              {killFeed.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-950/85 border border-slate-800/90 backdrop-blur-md text-[11px] font-semibold shadow-lg"
+                >
+                  <span
+                    className={
+                      entry.killerTeam === 'bravo'
+                        ? 'text-orange-400'
+                        : 'text-sky-400'
+                    }
+                  >
+                    {entry.killerName}
+                  </span>
+                  <span className="flex items-center gap-1 text-slate-400">
+                    {entry.isHeadshot ? (
+                      <Crosshair className="w-3.5 h-3.5 text-rose-400" />
+                    ) : (
+                      <Skull className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                    {entry.isHeadshot && (
+                      <span className="text-[9px] font-black text-rose-400 uppercase">
+                        HS
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={
+                      entry.victimTeam === 'bravo'
+                        ? 'text-orange-400'
+                        : 'text-sky-400'
+                    }
+                  >
+                    {entry.victimName}
+                  </span>
+                </div>
+              ))}
             </div>
-            <div>
-              <span className="text-slate-400">D </span>
-              <span className="text-rose-400 font-bold">{playerStats.deaths}</span>
-            </div>
-            <div>
-              <span className="text-slate-400">PTS </span>
-              <span className="text-amber-400 font-bold">{playerStats.score}</span>
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
+      {/* Eliminated / 3-Second Respawn Banner */}
+      {eliminationInfo && (
+        <div className="fixed inset-x-0 top-24 flex justify-center p-4 pointer-events-none">
+          <div className="px-6 py-4 rounded-2xl bg-slate-950/90 border border-rose-500/50 backdrop-blur-xl text-center shadow-2xl">
+            <div className="text-[11px] font-black uppercase tracking-widest text-rose-400">
+              {eliminationInfo.isHeadshot ? 'Headshot Elimination' : 'Eliminated'}
+            </div>
+            <div className="text-base font-extrabold text-white mt-0.5">
+              Eliminated by {eliminationInfo.killerName}
+            </div>
+            <div className="text-xs font-mono text-amber-300 mt-1">
+              Respawning in {respawnCountdown.toFixed(1)}s...
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Center Dynamic Crosshair (when pointer locked) OR Start / Pause Menu */}
       {isPointerLocked ? (
-        <DynamicCrosshair isReloading={playerStats.isReloading} />
+        playerStats.isAlive && (
+          <DynamicCrosshair isReloading={playerStats.isReloading} />
+        )
       ) : (
         <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[2px]">
           <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-950/92 border border-slate-700/80 backdrop-blur-xl p-6 text-center shadow-2xl">
@@ -393,7 +576,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
           <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-rose-500 to-emerald-400 transition-all duration-150"
+              className={`h-full transition-all duration-150 ${
+                playerStats.health <= 30
+                  ? 'bg-rose-500'
+                  : 'bg-gradient-to-r from-rose-500 to-emerald-400'
+              }`}
               style={{
                 width: `${(playerStats.health / playerStats.maxHealth) * 100}%`,
               }}

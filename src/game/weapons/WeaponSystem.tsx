@@ -6,6 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useGame } from '../state/GameContext';
 import { WEAPONS } from './weaponsConfig';
 import { networkManager } from '../network/NetworkManager';
+import { HitZone } from '../types';
 
 const TRACER_POOL_SIZE = 16;
 const SPARK_POOL_SIZE = 120;
@@ -46,13 +47,17 @@ const _sparkMatrix = new THREE.Matrix4();
 const _sparkVelDir = new THREE.Vector3();
 const _tangent1 = new THREE.Vector3();
 const _tangent2 = new THREE.Vector3();
+const _projVec = new THREE.Vector3();
+const _playerRaycaster = new THREE.Raycaster();
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export const WeaponSystem: React.FC = () => {
   const { camera, gl, scene } = useThree();
   const {
     campusColliderRef,
+    remoteHitboxMeshesRef,
     crosshairSpreadRef,
+    pushFloatingDamageNumber,
     playerStats,
     playerTransformRef,
     fireWeapon,
@@ -162,6 +167,24 @@ export const WeaponSystem: React.FC = () => {
       }
     };
   }, [camera, scene]);
+
+  // Project server-confirmed hits into floating screen-space damage numbers
+  useEffect(() => {
+    const unsub = networkManager.onHitConfirmed((event) => {
+      let xPct = 50;
+      let yPct = 46;
+      if (event.hitPoint) {
+        _projVec.set(event.hitPoint[0], event.hitPoint[1], event.hitPoint[2]);
+        _projVec.project(camera);
+        if (_projVec.z < 1) {
+          xPct = Math.max(12, Math.min(88, (_projVec.x * 0.5 + 0.5) * 100));
+          yPct = Math.max(12, Math.min(88, (-_projVec.y * 0.5 + 0.5) * 100));
+        }
+      }
+      pushFloatingDamageNumber(event.damage, event.isHeadshot, xPct, yPct);
+    });
+    return () => unsub();
+  }, [camera, pushFloatingDamageNumber]);
 
   const spawnTracer = useCallback(
     (start: THREE.Vector3, end: THREE.Vector3, colorHex: string) => {
@@ -288,17 +311,61 @@ export const WeaponSystem: React.FC = () => {
       _rayDir.add(_spreadVec).normalize();
     }
 
-    const hit = campusColliderRef.current?.raycast(
+    const worldHit = campusColliderRef.current?.raycast(
       _rayOrigin,
       _rayDir,
       0.2,
       weapon.range
     );
+    const maxPlayerDist = worldHit ? worldHit.distance : weapon.range;
 
-    if (hit) {
-      _hitPoint.copy(hit.point);
-      if (hit.face?.normal) {
-        _hitNormal.copy(hit.face.normal).normalize();
+    // Test against remote player head & body hitboxes before wall distance
+    let closestPlayerHit: {
+      targetId: string;
+      hitZone: HitZone;
+      point: THREE.Vector3;
+      distance: number;
+    } | null = null;
+
+    if (remoteHitboxMeshesRef.current.size > 0) {
+      const hitboxes = Array.from(remoteHitboxMeshesRef.current);
+      for (let i = 0; i < hitboxes.length; i++) {
+        hitboxes[i].updateWorldMatrix(true, false);
+      }
+      _playerRaycaster.set(_rayOrigin, _rayDir);
+      _playerRaycaster.near = 0.2;
+      _playerRaycaster.far = maxPlayerDist;
+
+      const hits = _playerRaycaster.intersectObjects(hitboxes, false);
+      if (hits.length > 0) {
+        const first = hits[0];
+        const targetId = first.object.userData?.targetPlayerId as string | undefined;
+        const hitZone = (first.object.userData?.hitZone as HitZone | undefined) || 'body';
+        if (targetId && first.distance < maxPlayerDist) {
+          closestPlayerHit = {
+            targetId,
+            hitZone,
+            point: first.point.clone(),
+            distance: first.distance,
+          };
+        }
+      }
+    }
+
+    if (closestPlayerHit) {
+      _hitPoint.copy(closestPlayerHit.point);
+      _hitNormal.copy(_rayDir).negate();
+      spawnImpactSparks(_hitPoint, _hitNormal);
+      networkManager.sendHitEvent({
+        targetId: closestPlayerHit.targetId,
+        hitZone: closestPlayerHit.hitZone,
+        hitPoint: [_hitPoint.x, _hitPoint.y, _hitPoint.z],
+        weaponId: playerStats.activeWeaponId,
+      });
+    } else if (worldHit) {
+      _hitPoint.copy(worldHit.point);
+      if (worldHit.face?.normal) {
+        _hitNormal.copy(worldHit.face.normal).normalize();
       } else {
         _hitNormal.copy(_rayDir).negate();
       }
@@ -338,6 +405,7 @@ export const WeaponSystem: React.FC = () => {
     camera,
     playerTransformRef,
     campusColliderRef,
+    remoteHitboxMeshesRef,
     spawnImpactSparks,
     spawnTracer,
   ]);

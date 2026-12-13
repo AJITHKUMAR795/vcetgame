@@ -170,19 +170,20 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     euler.current.set(t.pitch, t.yaw, 0, 'YXZ');
     camera.quaternion.setFromEuler(euler.current);
 
-    // 2. Smooth horizontal acceleration on XZ plane
+    // 2. Smooth horizontal acceleration on XZ plane (locked while eliminated)
     const isLocked = document.pointerLockElement === gl.domElement;
-    const moveForward = isLocked
+    const canMove = isLocked && playerStats.isAlive;
+    const moveForward = canMove
       ? (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
         (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)
       : 0;
-    const moveRight = isLocked
+    const moveRight = canMove
       ? (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
         (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0)
       : 0;
 
     const isSprinting =
-      isLocked && Boolean(keys['ShiftLeft'] || keys['ShiftRight']) && moveForward > 0;
+      canMove && Boolean(keys['ShiftLeft'] || keys['ShiftRight']) && moveForward > 0;
     t.isSprinting = isSprinting;
 
     const targetSpeed = isSprinting
@@ -227,7 +228,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     jumpBufferRef.current = Math.max(0, jumpBufferRef.current - dt);
 
     let justJumped = false;
-    if (isLocked && jumpBufferRef.current > 0 && coyoteTimerRef.current > 0) {
+    if (canMove && jumpBufferRef.current > 0 && coyoteTimerRef.current > 0) {
       velocityVec.current.y = PLAYER_PHYSICS.jumpVelocity;
       t.isGrounded = false;
       coyoteTimerRef.current = 0;

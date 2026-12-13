@@ -83,3 +83,66 @@ export interface ShootEvent {
   weaponId: WeaponId;
   timestamp: number;
 }
+
+export type HitZone = 'body' | 'head';
+
+export interface PlayerHitPayload {
+  targetId: string;
+  hitZone: HitZone;
+  hitPoint: Vec3;
+  weaponId: WeaponId;
+}
+
+export interface HitConfirmedEvent {
+  targetId: string;
+  damage: number;
+  isHeadshot: boolean;
+  targetHealth: number;
+  hitPoint?: Vec3;
+  timestamp: number;
+}
+
+export interface PlayerDamagedEvent {
+  attackerId: string;
+  attackerName: string;
+  damage: number;
+  isHeadshot: boolean;
+  health: number;
+  maxHealth: number;
+  timestamp: number;
+}
+
+export interface KillFeedEntry {
+  id: string;
+  killerId: string;
+  killerName: string;
+  killerTeam?: 'alpha' | 'bravo';
+  victimId: string;
+  victimName: string;
+  victimTeam?: 'alpha' | 'bravo';
+  weaponId: WeaponId;
+  isHeadshot: boolean;
+  position: Vec3;
+  killerStats: { kills: number; deaths: number; score: number };
+  victimStats: { kills: number; deaths: number; score: number };
+  respawnInMs: number;
+  timestamp: number;
+}
+
+export interface PlayerRespawnedEvent {
+  id: string;
+  position: Vec3;
+  yaw: number;
+  health: number;
+  maxHealth: number;
+  isAlive: boolean;
+}
+
+export interface FloatingDamageNumber {
+  id: string;
+  damage: number;
+  isHeadshot: boolean;
+  xPct: number;
+  yPct: number;
+  createdAt: number;
+}

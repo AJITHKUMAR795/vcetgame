@@ -9,9 +9,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import * as THREE from 'three';
 import {
   AppMode,
   DebugCoordsSnapshot,
+  FloatingDamageNumber,
+  KillFeedEntry,
   MatchPhase,
   NetworkStatus,
   PlayerStats,
@@ -23,6 +26,12 @@ import { CAMPUS_SPAWN_POINTS, PLAYER_PHYSICS } from '../player/physics';
 import { CampusCollider } from '../player/CampusCollider';
 import { WEAPONS } from '../weapons/weaponsConfig';
 import { networkManager } from '../network/NetworkManager';
+
+export interface EliminationInfo {
+  killerName: string;
+  isHeadshot: boolean;
+  respawnAt: number;
+}
 
 interface GameContextValue {
   mode: AppMode;
@@ -41,11 +50,34 @@ interface GameContextValue {
 
   canvasElementRef: React.MutableRefObject<HTMLCanvasElement | null>;
   campusColliderRef: React.MutableRefObject<CampusCollider | null>;
+  remoteHitboxMeshesRef: React.MutableRefObject<Set<THREE.Mesh>>;
+  registerRemoteHitbox: (mesh: THREE.Mesh) => void;
+  unregisterRemoteHitbox: (mesh: THREE.Mesh) => void;
+
   crosshairSpreadRef: React.MutableRefObject<{
     moveSpread: number;
     fireBloom: number;
     hitMarkerAt: number;
   }>;
+  hitmarkerRef: React.MutableRefObject<{
+    isHeadshot: boolean;
+    triggeredAt: number;
+  }>;
+  damageFlashRef: React.MutableRefObject<{
+    triggeredAt: number;
+  }>;
+
+  floatingDamageNumbers: FloatingDamageNumber[];
+  pushFloatingDamageNumber: (
+    damage: number,
+    isHeadshot: boolean,
+    xPct: number,
+    yPct: number
+  ) => void;
+
+  killFeed: KillFeedEntry[];
+  eliminationInfo: EliminationInfo | null;
+
   requestPointerLock: () => void;
 
   playerTransformRef: React.MutableRefObject<PlayerTransform>;
@@ -130,6 +162,13 @@ export const GameProvider: React.FC<{
   const [hasEnteredArena, setHasEnteredArena] = useState<boolean>(false);
   const [isColliderReady, setIsColliderReady] = useState<boolean>(false);
   const [playerStats, setPlayerStats] = useState<PlayerStats>(createInitialStats);
+  const [floatingDamageNumbers, setFloatingDamageNumbers] = useState<
+    FloatingDamageNumber[]
+  >([]);
+  const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
+  const [eliminationInfo, setEliminationInfo] = useState<EliminationInfo | null>(
+    null
+  );
 
   const [isDebugCoordsEnabled, setIsDebugCoordsEnabled] = useState<boolean>(false);
   const [debugCoords, setDebugCoords] = useState<DebugCoordsSnapshot>({
@@ -143,6 +182,7 @@ export const GameProvider: React.FC<{
 
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const campusColliderRef = useRef<CampusCollider | null>(null);
+  const remoteHitboxMeshesRef = useRef<Set<THREE.Mesh>>(new Set());
   const playerStatsRef = useRef<PlayerStats>(playerStats);
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastShotAtRef = useRef<number>(0);
@@ -151,6 +191,15 @@ export const GameProvider: React.FC<{
     moveSpread: 0,
     fireBloom: 0,
     hitMarkerAt: 0,
+  });
+
+  const hitmarkerRef = useRef({
+    isHeadshot: false,
+    triggeredAt: 0,
+  });
+
+  const damageFlashRef = useRef({
+    triggeredAt: 0,
   });
 
   const playerTransformRef = useRef<PlayerTransform>({
@@ -173,12 +222,125 @@ export const GameProvider: React.FC<{
     setPlayerStats(next);
   }, []);
 
-  // Subscribe to NetworkManager status, ping, team, and remote players
+  const registerRemoteHitbox = useCallback((mesh: THREE.Mesh) => {
+    remoteHitboxMeshesRef.current.add(mesh);
+  }, []);
+
+  const unregisterRemoteHitbox = useCallback((mesh: THREE.Mesh) => {
+    remoteHitboxMeshesRef.current.delete(mesh);
+  }, []);
+
+  const pushFloatingDamageNumber = useCallback(
+    (damage: number, isHeadshot: boolean, xPct: number, yPct: number) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const createdAt = performance.now();
+      setFloatingDamageNumbers((prev) => [
+        ...prev.slice(-10),
+        { id, damage, isHeadshot, xPct, yPct, createdAt },
+      ]);
+      setTimeout(() => {
+        setFloatingDamageNumbers((prev) => prev.filter((item) => item.id !== id));
+      }, 800);
+    },
+    []
+  );
+
+  // Subscribe to NetworkManager status, ping, team, combat, and remote players
   useEffect(() => {
     const unsubStatus = networkManager.onStatusChange(setNetworkStatus);
     const unsubPing = networkManager.onPingChange(setPingMs);
     const unsubTeam = networkManager.onSelfTeamChange(setSelfTeam);
     const unsubPlayers = networkManager.onPlayersUpdate(setRemotePlayers);
+
+    const unsubHitConfirmed = networkManager.onHitConfirmed((event) => {
+      hitmarkerRef.current.isHeadshot = event.isHeadshot;
+      hitmarkerRef.current.triggeredAt = performance.now();
+    });
+
+    const unsubDamaged = networkManager.onPlayerDamaged((event) => {
+      damageFlashRef.current.triggeredAt = performance.now();
+      commitStats((prev) => ({
+        ...prev,
+        health: event.health,
+        maxHealth: event.maxHealth || prev.maxHealth,
+        isAlive: event.health > 0,
+      }));
+    });
+
+    const unsubKilled = networkManager.onPlayerKilled((entry) => {
+      setKillFeed((prev) => [entry, ...prev].slice(0, 5));
+      setTimeout(() => {
+        setKillFeed((prev) => prev.filter((k) => k.id !== entry.id));
+      }, 6500);
+
+      const selfId = networkManager.getLocalPlayerId();
+      if (entry.killerId === selfId) {
+        commitStats((prev) => ({
+          ...prev,
+          kills: entry.killerStats.kills,
+          score: entry.killerStats.score,
+        }));
+      }
+
+      if (entry.victimId === selfId) {
+        if (reloadTimerRef.current) {
+          clearTimeout(reloadTimerRef.current);
+          reloadTimerRef.current = null;
+        }
+        commitStats((prev) => ({
+          ...prev,
+          health: 0,
+          isAlive: false,
+          isReloading: false,
+          deaths: entry.victimStats.deaths,
+        }));
+        setEliminationInfo({
+          killerName: entry.killerName,
+          isHeadshot: entry.isHeadshot,
+          respawnAt: Date.now() + (entry.respawnInMs || 3000),
+        });
+      }
+    });
+
+    const unsubRespawned = networkManager.onPlayerRespawned((event) => {
+      const selfId = networkManager.getLocalPlayerId();
+      if (event.id !== selfId) return;
+
+      playerTransformRef.current = {
+        position: [
+          event.position[0],
+          event.position[1] + PLAYER_PHYSICS.eyeHeight,
+          event.position[2],
+        ],
+        feetY: event.position[1],
+        yaw: event.yaw,
+        pitch: 0,
+        velocity: [0, 0, 0],
+        isGrounded: true,
+        isSprinting: false,
+      };
+      setEliminationInfo(null);
+
+      commitStats((prev) => ({
+        ...prev,
+        health: event.health,
+        maxHealth: event.maxHealth || 100,
+        isAlive: true,
+        isReloading: false,
+        reloadStartedAt: 0,
+        magAmmo: {
+          rifle: WEAPONS.rifle.magSize,
+          smg: WEAPONS.smg.magSize,
+          pistol: WEAPONS.pistol.magSize,
+        },
+        reserveAmmo: {
+          rifle: WEAPONS.rifle.reserveMax,
+          smg: WEAPONS.smg.reserveMax,
+          pistol: WEAPONS.pistol.reserveMax,
+        },
+      }));
+    });
+
     const randomTag = Math.floor(100 + Math.random() * 900);
     networkManager.connect('vcet-arena-1', `VCET-${randomTag}`);
 
@@ -187,6 +349,10 @@ export const GameProvider: React.FC<{
       unsubPing();
       unsubTeam();
       unsubPlayers();
+      unsubHitConfirmed();
+      unsubDamaged();
+      unsubKilled();
+      unsubRespawned();
       networkManager.disconnect();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
       if (campusColliderRef.current) {
@@ -194,7 +360,7 @@ export const GameProvider: React.FC<{
         campusColliderRef.current = null;
       }
     };
-  }, []);
+  }, [commitStats]);
 
   // Track browser Pointer Lock state
   useEffect(() => {
@@ -288,7 +454,7 @@ export const GameProvider: React.FC<{
 
   const reloadWeapon = useCallback(() => {
     const prev = playerStatsRef.current;
-    if (prev.isReloading) return;
+    if (!prev.isAlive || prev.isReloading) return;
 
     const weapon = WEAPONS[prev.activeWeaponId];
     const currentMag = prev.magAmmo[prev.activeWeaponId];
@@ -386,6 +552,7 @@ export const GameProvider: React.FC<{
       isGrounded: true,
       isSprinting: false,
     };
+    setEliminationInfo(null);
     const resetStats = createInitialStats();
     playerStatsRef.current = resetStats;
     setPlayerStats(resetStats);
@@ -428,7 +595,16 @@ export const GameProvider: React.FC<{
       setIsColliderReady,
       canvasElementRef,
       campusColliderRef,
+      remoteHitboxMeshesRef,
+      registerRemoteHitbox,
+      unregisterRemoteHitbox,
       crosshairSpreadRef,
+      hitmarkerRef,
+      damageFlashRef,
+      floatingDamageNumbers,
+      pushFloatingDamageNumber,
+      killFeed,
+      eliminationInfo,
       requestPointerLock,
       playerTransformRef,
       playerStats,
@@ -454,6 +630,12 @@ export const GameProvider: React.FC<{
       isPointerLocked,
       hasEnteredArena,
       isColliderReady,
+      registerRemoteHitbox,
+      unregisterRemoteHitbox,
+      floatingDamageNumbers,
+      pushFloatingDamageNumber,
+      killFeed,
+      eliminationInfo,
       requestPointerLock,
       playerStats,
       remotePlayers,

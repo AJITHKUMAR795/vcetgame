@@ -1,6 +1,11 @@
 import { io, Socket } from 'socket.io-client';
 import {
+  HitConfirmedEvent,
+  KillFeedEntry,
   NetworkStatus,
+  PlayerDamagedEvent,
+  PlayerHitPayload,
+  PlayerRespawnedEvent,
   PlayerTransform,
   RemotePlayerState,
   ShootEvent,
@@ -12,6 +17,10 @@ type StatusListener = (status: NetworkStatus) => void;
 type PingListener = (pingMs: number | null) => void;
 type ShootListener = (event: ShootEvent) => void;
 type TeamListener = (team: 'alpha' | 'bravo') => void;
+type HitConfirmedListener = (event: HitConfirmedEvent) => void;
+type DamagedListener = (event: PlayerDamagedEvent) => void;
+type KilledListener = (event: KillFeedEntry) => void;
+type RespawnedListener = (event: PlayerRespawnedEvent) => void;
 
 const SEND_INTERVAL_MS = 40; // 25 ticks per second
 const PING_INTERVAL_MS = 2000;
@@ -45,6 +54,10 @@ export class NetworkManager {
   private pingListeners = new Set<PingListener>();
   private shootListeners = new Set<ShootListener>();
   private teamListeners = new Set<TeamListener>();
+  private hitConfirmedListeners = new Set<HitConfirmedListener>();
+  private damagedListeners = new Set<DamagedListener>();
+  private killedListeners = new Set<KilledListener>();
+  private respawnedListeners = new Set<RespawnedListener>();
 
   getStatus(): NetworkStatus {
     return this.status;
@@ -115,22 +128,25 @@ export class NetworkManager {
       this.startPingLoop();
     });
 
-    socket.on('room:state', (data: {
-      selfId: string;
-      selfTeam: 'alpha' | 'bravo';
-      players: RemotePlayerState[];
-    }) => {
-      if (data.selfId) this.localPlayerId = data.selfId;
-      if (data.selfTeam) this.setSelfTeam(data.selfTeam);
+    socket.on(
+      'room:state',
+      (data: {
+        selfId: string;
+        selfTeam: 'alpha' | 'bravo';
+        players: RemotePlayerState[];
+      }) => {
+        if (data.selfId) this.localPlayerId = data.selfId;
+        if (data.selfTeam) this.setSelfTeam(data.selfTeam);
 
-      this.remotePlayers.clear();
-      for (const p of data.players || []) {
-        if (p.id !== this.localPlayerId) {
-          this.remotePlayers.set(p.id, p);
+        this.remotePlayers.clear();
+        for (const p of data.players || []) {
+          if (p.id !== this.localPlayerId) {
+            this.remotePlayers.set(p.id, p);
+          }
         }
+        this.emitPlayers();
       }
-      this.emitPlayers();
-    });
+    );
 
     socket.on('player:joined', (player: RemotePlayerState) => {
       if (!player || player.id === this.localPlayerId) return;
@@ -145,61 +161,101 @@ export class NetworkManager {
       }
     });
 
-    socket.on('world:snapshot', (snapshot: {
-      serverTime: number;
-      players: RemotePlayerState[];
-    }) => {
-      if (!snapshot?.players) return;
-      let rosterChanged = false;
-      const seenIds = new Set<string>();
+    socket.on(
+      'world:snapshot',
+      (snapshot: {
+        serverTime: number;
+        players: RemotePlayerState[];
+      }) => {
+        if (!snapshot?.players) return;
+        let rosterChanged = false;
+        const seenIds = new Set<string>();
 
-      for (const incoming of snapshot.players) {
-        if (incoming.id === this.localPlayerId) continue;
-        seenIds.add(incoming.id);
+        for (const incoming of snapshot.players) {
+          if (incoming.id === this.localPlayerId) continue;
+          seenIds.add(incoming.id);
 
-        const existing = this.remotePlayers.get(incoming.id);
-        if (!existing) {
-          this.remotePlayers.set(incoming.id, incoming);
-          rosterChanged = true;
-        } else {
-          // Mutate transform in place for zero-re-render 60fps interpolation
-          existing.position[0] = incoming.position[0];
-          existing.position[1] = incoming.position[1];
-          existing.position[2] = incoming.position[2];
-          existing.yaw = incoming.yaw;
-          existing.pitch = incoming.pitch;
-          if (
-            existing.activeWeaponId !== incoming.activeWeaponId ||
-            existing.isAlive !== incoming.isAlive ||
-            existing.health !== incoming.health ||
-            existing.team !== incoming.team ||
-            existing.name !== incoming.name
-          ) {
-            existing.activeWeaponId = incoming.activeWeaponId;
-            existing.isAlive = incoming.isAlive;
-            existing.health = incoming.health;
-            existing.team = incoming.team;
-            existing.name = incoming.name;
+          const existing = this.remotePlayers.get(incoming.id);
+          if (!existing) {
+            this.remotePlayers.set(incoming.id, incoming);
+            rosterChanged = true;
+          } else {
+            // Mutate transform in place for zero-re-render 60fps interpolation
+            existing.position[0] = incoming.position[0];
+            existing.position[1] = incoming.position[1];
+            existing.position[2] = incoming.position[2];
+            existing.yaw = incoming.yaw;
+            existing.pitch = incoming.pitch;
+            if (
+              existing.activeWeaponId !== incoming.activeWeaponId ||
+              existing.isAlive !== incoming.isAlive ||
+              existing.health !== incoming.health ||
+              existing.team !== incoming.team ||
+              existing.name !== incoming.name
+            ) {
+              existing.activeWeaponId = incoming.activeWeaponId;
+              existing.isAlive = incoming.isAlive;
+              existing.health = incoming.health;
+              existing.team = incoming.team;
+              existing.name = incoming.name;
+              rosterChanged = true;
+            }
+          }
+        }
+
+        for (const id of Array.from(this.remotePlayers.keys())) {
+          if (!seenIds.has(id)) {
+            this.remotePlayers.delete(id);
             rosterChanged = true;
           }
         }
-      }
 
-      for (const id of Array.from(this.remotePlayers.keys())) {
-        if (!seenIds.has(id)) {
-          this.remotePlayers.delete(id);
-          rosterChanged = true;
+        if (rosterChanged) {
+          this.emitPlayers();
         }
       }
-
-      if (rosterChanged) {
-        this.emitPlayers();
-      }
-    });
+    );
 
     socket.on('player:shoot', (event: ShootEvent) => {
       if (!event || event.shooterId === this.localPlayerId) return;
       this.shootListeners.forEach((cb) => cb(event));
+    });
+
+    socket.on('hit:confirmed', (event: HitConfirmedEvent) => {
+      this.hitConfirmedListeners.forEach((cb) => cb(event));
+    });
+
+    socket.on('player:damaged', (event: PlayerDamagedEvent) => {
+      this.damagedListeners.forEach((cb) => cb(event));
+    });
+
+    socket.on('player:killed', (raw: Omit<KillFeedEntry, 'id'>) => {
+      const entry: KillFeedEntry = {
+        ...raw,
+        id: `${raw.timestamp}-${raw.victimId}-${Math.random().toString(36).slice(2, 6)}`,
+      };
+      const victim = this.remotePlayers.get(entry.victimId);
+      if (victim) {
+        victim.isAlive = false;
+        victim.health = 0;
+        this.emitPlayers();
+      }
+      this.killedListeners.forEach((cb) => cb(entry));
+    });
+
+    socket.on('player:respawned', (event: PlayerRespawnedEvent) => {
+      if (event.id !== this.localPlayerId) {
+        const remote = this.remotePlayers.get(event.id);
+        if (remote) {
+          remote.position = [...event.position];
+          remote.yaw = event.yaw;
+          remote.pitch = 0;
+          remote.health = event.health;
+          remote.isAlive = true;
+          this.emitPlayers();
+        }
+      }
+      this.respawnedListeners.forEach((cb) => cb(event));
     });
 
     socket.on('connect_error', () => {
@@ -241,7 +297,6 @@ export class NetworkManager {
     if (now - this.lastSentAt < SEND_INTERVAL_MS) return;
     this.lastSentAt = now;
 
-    // Send ground-level feet Y so remote avatars stand flush on campus floors/stairs
     this.socket.volatile.emit('player:state', {
       position: [transform.position[0], transform.feetY, transform.position[2]],
       yaw: transform.yaw,
@@ -255,6 +310,12 @@ export class NetworkManager {
   sendShootEvent(event: ShootEvent): void {
     if (this.socket && this.socket.connected) {
       this.socket.emit('player:shoot', event);
+    }
+  }
+
+  sendHitEvent(payload: PlayerHitPayload): void {
+    if (this.socket && this.socket.connected) {
+      this.socket.emit('player:hit', payload);
     }
   }
 
@@ -285,6 +346,26 @@ export class NetworkManager {
     this.teamListeners.add(listener);
     listener(this.selfTeam);
     return () => this.teamListeners.delete(listener);
+  }
+
+  onHitConfirmed(listener: HitConfirmedListener): () => void {
+    this.hitConfirmedListeners.add(listener);
+    return () => this.hitConfirmedListeners.delete(listener);
+  }
+
+  onPlayerDamaged(listener: DamagedListener): () => void {
+    this.damagedListeners.add(listener);
+    return () => this.damagedListeners.delete(listener);
+  }
+
+  onPlayerKilled(listener: KilledListener): () => void {
+    this.killedListeners.add(listener);
+    return () => this.killedListeners.delete(listener);
+  }
+
+  onPlayerRespawned(listener: RespawnedListener): () => void {
+    this.respawnedListeners.add(listener);
+    return () => this.respawnedListeners.delete(listener);
   }
 
   private startPingLoop(): void {
