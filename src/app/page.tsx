@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { Navbar } from '@/components/UI/Navbar';
 import { BuildingDrawer } from '@/components/BuildingInfo/BuildingDrawer';
@@ -9,6 +9,9 @@ import { TourOverlay } from '@/components/OrientationTour/TourOverlay';
 import { FloatingControls } from '@/components/UI/FloatingControls';
 import { AboutModal } from '@/components/UI/AboutModal';
 import { TimeController } from '@/components/UI/TimeController';
+import { GameProvider, useGame } from '@/game/state/GameContext';
+import { GameHUD } from '@/game/state/GameHUD';
+import { ModeToggle } from '@/game/state/ModeToggle';
 import { Building, NavigationRoute, RoadSegment, TreeItem } from '@/types/campus';
 import buildingsData from '@/data/buildings.json';
 import roadsData from '@/data/roads.json';
@@ -42,6 +45,17 @@ const CampusCanvas = dynamic(
 );
 
 export default function Home() {
+  return (
+    <GameProvider initialMode="game">
+      <CampusExperience />
+    </GameProvider>
+  );
+}
+
+function CampusExperience() {
+  const { mode } = useGame();
+  const prevModeRef = useRef(mode);
+
   // Finalized campus data
   const [buildings] = useState<Building[]>(buildingsData as Building[]);
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
@@ -224,10 +238,21 @@ export default function Home() {
     handleResetCamera();
   }, [handleResetCamera]);
 
+  // Restore aerial camera view when switching from Game Mode -> Explorer Mode
+  useEffect(() => {
+    if (prevModeRef.current === 'game' && mode === 'explorer') {
+      handleResetCamera();
+    }
+    prevModeRef.current = mode;
+  }, [mode, handleResetCamera]);
+
+  const isExplorer = mode === 'explorer';
+
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans">
       {/* 3D Canvas Viewport */}
       <CampusCanvas
+        mode={mode}
         buildings={buildings}
         selectedBuildingId={selectedBuildingId}
         hoveredBuildingId={hoveredBuildingId}
@@ -241,30 +266,89 @@ export default function Home() {
         isTouring={isTouring}
       />
 
-      {/* Top Navigation Bar */}
-      <Navbar
-        buildings={buildings}
-        solarState={solarState}
-        isSyncWithErode={isSyncWithErode}
-        onSelectBuilding={handleSelectBuilding}
-        onOpenNavigation={handleOpenNavigation}
-        onStartTour={handleStartTour}
-        onOpenAbout={() => setIsAboutOpen(true)}
-        onToggleTime={() => setIsTimeOpen((prev) => !prev)}
-        onResetToRealTimeSunlight={handleResetToRealTimeSunlight}
-      />
+      {/* Game Mode HUD */}
+      {!isExplorer && (
+        <GameHUD
+          solarState={solarState}
+          onToggleTimePanel={() => setIsTimeOpen((prev) => !prev)}
+        />
+      )}
 
-      {/* Building Information Drawer */}
-      <BuildingDrawer
-        building={selectedBuilding}
-        onClose={() => setSelectedBuildingId(null)}
-        onStartNavigation={(destId) => {
-          handleOpenNavigation(destId);
-        }}
-        onSelectNearby={handleSelectBuilding}
-      />
+      {/* Explorer Mode UI */}
+      {isExplorer && (
+        <>
+          {/* Top Navigation Bar */}
+          <Navbar
+            buildings={buildings}
+            solarState={solarState}
+            isSyncWithErode={isSyncWithErode}
+            onSelectBuilding={handleSelectBuilding}
+            onOpenNavigation={handleOpenNavigation}
+            onStartTour={handleStartTour}
+            onOpenAbout={() => setIsAboutOpen(true)}
+            onToggleTime={() => setIsTimeOpen((prev) => !prev)}
+            onResetToRealTimeSunlight={handleResetToRealTimeSunlight}
+            modeToggleSlot={<ModeToggle />}
+          />
 
-      {/* Erode Solar & Sunlight Controller */}
+          {/* Building Information Drawer */}
+          <BuildingDrawer
+            building={selectedBuilding}
+            onClose={() => setSelectedBuildingId(null)}
+            onStartNavigation={(destId) => {
+              handleOpenNavigation(destId);
+            }}
+            onSelectNearby={handleSelectBuilding}
+          />
+
+          {/* Walking Navigation Modal */}
+          {isNavigating && (
+            <NavigationModal
+              buildings={buildings}
+              initialDestinationId={navigationDestId || selectedBuildingId}
+              onClose={() => {
+                setIsNavigating(false);
+                setActiveRoute(null);
+              }}
+              onRouteCalculated={setActiveRoute}
+              onFocusRoute={handleFocusRoute}
+            />
+          )}
+
+          {/* Virtual Campus Orientation Tour Overlay */}
+          {isTouring && (
+            <TourOverlay
+              currentStopIndex={currentTourStopIndex}
+              onNext={handleNextTourStop}
+              onPrev={handlePrevTourStop}
+              onExit={handleExitTour}
+              onSelectStop={handleSelectTourStop}
+            />
+          )}
+
+          {/* Floating Controls */}
+          <FloatingControls
+            solarState={solarState}
+            isSyncWithErode={isSyncWithErode}
+            onToggleTime={() => setIsTimeOpen((prev) => !prev)}
+            onResetToRealTimeSunlight={handleResetToRealTimeSunlight}
+            onResetCamera={handleResetCamera}
+            onSetCameraPreset={handleSetCameraPreset}
+            onStartTour={handleStartTour}
+            onToggleNavigation={() => setIsNavigating((prev) => !prev)}
+            onOpenAbout={() => setIsAboutOpen(true)}
+            isTouring={isTouring}
+          />
+
+          {/* Institutional About / Attribution Modal */}
+          <AboutModal
+            isOpen={isAboutOpen}
+            onClose={() => setIsAboutOpen(false)}
+          />
+        </>
+      )}
+
+      {/* Erode Solar & Sunlight Controller (Available in Both Modes) */}
       <TimeController
         solarState={solarState}
         isSyncWithErode={isSyncWithErode}
@@ -273,51 +357,6 @@ export default function Home() {
         onTimeChange={handleTimeChange}
         isOpen={isTimeOpen}
         onClose={() => setIsTimeOpen(false)}
-      />
-
-      {/* Walking Navigation Modal */}
-      {isNavigating && (
-        <NavigationModal
-          buildings={buildings}
-          initialDestinationId={navigationDestId || selectedBuildingId}
-          onClose={() => {
-            setIsNavigating(false);
-            setActiveRoute(null);
-          }}
-          onRouteCalculated={setActiveRoute}
-          onFocusRoute={handleFocusRoute}
-        />
-      )}
-
-      {/* Virtual Campus Orientation Tour Overlay */}
-      {isTouring && (
-        <TourOverlay
-          currentStopIndex={currentTourStopIndex}
-          onNext={handleNextTourStop}
-          onPrev={handlePrevTourStop}
-          onExit={handleExitTour}
-          onSelectStop={handleSelectTourStop}
-        />
-      )}
-
-      {/* Floating Controls */}
-      <FloatingControls
-        solarState={solarState}
-        isSyncWithErode={isSyncWithErode}
-        onToggleTime={() => setIsTimeOpen((prev) => !prev)}
-        onResetToRealTimeSunlight={handleResetToRealTimeSunlight}
-        onResetCamera={handleResetCamera}
-        onSetCameraPreset={handleSetCameraPreset}
-        onStartTour={handleStartTour}
-        onToggleNavigation={() => setIsNavigating((prev) => !prev)}
-        onOpenAbout={() => setIsAboutOpen(true)}
-        isTouring={isTouring}
-      />
-
-      {/* Institutional About / Attribution Modal */}
-      <AboutModal
-        isOpen={isAboutOpen}
-        onClose={() => setIsAboutOpen(false)}
       />
     </main>
   );

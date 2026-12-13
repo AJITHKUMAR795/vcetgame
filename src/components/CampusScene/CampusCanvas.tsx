@@ -1,6 +1,7 @@
 'use client';
 
-import React, { Suspense } from 'react';
+import React, { Suspense, useRef } from 'react';
+import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { CampusLighting } from '@/components/Lighting/CampusLighting';
 import { GroundAndRoads } from './GroundAndRoads';
@@ -9,10 +10,14 @@ import { SurroundingContext } from '@/components/Building/SurroundingContext';
 import { BuildingMesh } from '@/components/Building/BuildingMesh';
 import { RouteRenderer } from '@/components/Navigation/RouteRenderer';
 import { CameraController } from '@/components/CameraControls/CameraController';
+import { GameScene } from '@/game/GameScene';
+import { ArenaProps } from '@/game/arena/ArenaProps';
+import { AppMode } from '@/game/types';
 import { Building, NavigationRoute, RoadSegment, TreeItem } from '@/types/campus';
 import { SolarState } from '@/utils/solarTime';
 
 interface CampusCanvasProps {
+  mode: AppMode;
   buildings: Building[];
   selectedBuildingId: string | null;
   hoveredBuildingId: string | null;
@@ -31,6 +36,7 @@ interface CampusCanvasProps {
 }
 
 export const CampusCanvas: React.FC<CampusCanvasProps> = ({
+  mode,
   buildings,
   selectedBuildingId,
   hoveredBuildingId,
@@ -43,6 +49,9 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
   activeRoute,
   isTouring,
 }) => {
+  const isExplorer = mode === 'explorer';
+  const campusWorldRef = useRef<THREE.Group>(null);
+
   return (
     <div className="w-full h-full relative select-none">
       <Canvas
@@ -63,39 +72,51 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
           {/* Dynamic Solar Lighting calculated for Erode */}
           <CampusLighting solarState={solarState} />
 
-          {/* Terrain, Roadways, and Crosswalks */}
-          <GroundAndRoads roads={roads} />
+          {/* Static Campus World Geometry (Shared Visuals + BVH Collision Source) */}
+          <group ref={campusWorldRef} name="campus-static-world">
+            {/* Terrain, Roadways, and Crosswalks */}
+            <GroundAndRoads roads={roads} />
 
-          {/* Campus Trees & Streetlights */}
-          <VegetationAndProps
-            isNight={solarState.isNight}
-            trees={trees}
-          />
-
-          {/* Simplified Surrounding Institutions (VCW, BVB) */}
-          <SurroundingContext />
-
-          {/* Campus Buildings */}
-          {buildings.map((b) => (
-            <BuildingMesh
-              key={b.id}
-              building={b}
-              isSelected={b.id === selectedBuildingId}
-              isHovered={b.id === hoveredBuildingId}
-              onSelect={onSelectBuilding}
-              onHover={onHoverBuilding}
+            {/* Campus Trees & Streetlights */}
+            <VegetationAndProps
               isNight={solarState.isNight}
+              trees={trees}
             />
-          ))}
 
-          {/* Active Navigation Route */}
-          <RouteRenderer route={activeRoute} />
+            {/* Simplified Surrounding Institutions (VCW, BVB) */}
+            <SurroundingContext />
 
-          {/* Camera Smooth Lerping & Controls */}
-          <CameraController
-            cameraTargetState={cameraTargetState}
-            isTouring={isTouring}
-          />
+            {/* Campus Buildings */}
+            {buildings.map((b) => (
+              <BuildingMesh
+                key={b.id}
+                building={b}
+                isSelected={isExplorer && b.id === selectedBuildingId}
+                isHovered={isExplorer && b.id === hoveredBuildingId}
+                onSelect={onSelectBuilding}
+                onHover={onHoverBuilding}
+                isNight={solarState.isNight}
+                interactive={isExplorer}
+                showLabel={isExplorer}
+              />
+            ))}
+
+            {/* Game Mode Tactical Cover Props, Jump Pads & Invisible Boundary Walls */}
+            {!isExplorer && <ArenaProps />}
+          </group>
+
+          {/* Active Navigation Route (Explorer Mode) */}
+          {isExplorer && <RouteRenderer route={activeRoute} />}
+
+          {/* Mode-Specific Controller & Scene */}
+          {isExplorer ? (
+            <CameraController
+              cameraTargetState={cameraTargetState}
+              isTouring={isTouring}
+            />
+          ) : (
+            <GameScene campusWorldRef={campusWorldRef} />
+          )}
         </Suspense>
       </Canvas>
     </div>

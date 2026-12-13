@@ -16,6 +16,7 @@ interface NavbarProps {
   onOpenAbout: () => void;
   onToggleTime: () => void;
   onResetToRealTimeSunlight: () => void;
+  modeToggleSlot?: React.ReactNode;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -28,6 +29,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAbout,
   onToggleTime,
   onResetToRealTimeSunlight,
+  modeToggleSlot,
 }) => {
   return (
     <header className="fixed top-0 inset-x-0 z-30 pointer-events-none p-2.5 sm:p-4">
@@ -59,6 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Action Controls & Live Erode Clock */}
         <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+          {modeToggleSlot}
           {/* Return to Real-Time Sunlight Button (shown when in manual scrub mode) */}
           {!isSyncWithErode && (
             <button

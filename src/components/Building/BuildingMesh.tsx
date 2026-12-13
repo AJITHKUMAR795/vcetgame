@@ -12,6 +12,8 @@ interface BuildingMeshProps {
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
   isNight: boolean;
+  interactive?: boolean;
+  showLabel?: boolean;
 }
 
 export const BuildingMesh: React.FC<BuildingMeshProps> = ({
@@ -21,6 +23,8 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
   onSelect,
   onHover,
   isNight,
+  interactive = true,
+  showLabel = true,
 }) => {
   const [localHover, setLocalHover] = useState(false);
   const activeHover = isHovered || localHover;
@@ -85,18 +89,21 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
   );
 
   const handlePointerOver = (e: any) => {
+    if (!interactive) return;
     e.stopPropagation();
     setLocalHover(true);
     onHover(building.id);
   };
 
   const handlePointerOut = (e: any) => {
+    if (!interactive) return;
     e.stopPropagation();
     setLocalHover(false);
     onHover(null);
   };
 
   const handleClick = (e: any) => {
+    if (!interactive) return;
     e.stopPropagation();
     onSelect(building.id);
   };
@@ -1054,8 +1061,12 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
       {renderGeometry()}
 
       {/* Selected / Hover Halo */}
-      {(isSelected || activeHover) && (
-        <mesh position={[0, building.dimensions.height / 2, 0]} material={highlightMaterial}>
+      {interactive && (isSelected || activeHover) && (
+        <mesh
+          position={[0, building.dimensions.height / 2, 0]}
+          material={highlightMaterial}
+          userData={{ noCollide: true }}
+        >
           <boxGeometry
             args={[
               building.dimensions.outerWidth + 1.5,
@@ -1067,32 +1078,34 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
       )}
 
       {/* 3D Floating Name Tag */}
-      <Html
-        position={[0, labelHeight, 0]}
-        center
-        distanceFactor={90}
-        occlude={false}
-        style={{
-          pointerEvents: 'none',
-          userSelect: 'none',
-          transition: 'all 0.2s ease',
-          opacity: isSelected ? 1 : activeHover ? 0.95 : 0.8,
-          transform: isSelected ? 'scale(1.15)' : 'scale(1.0)',
-        }}
-      >
-        <div
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shadow-lg backdrop-blur-md transition-all ${
-            isSelected
-              ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-300 ring-offset-2 ring-offset-slate-950'
-              : activeHover
-              ? 'bg-blue-600 text-white ring-2 ring-blue-400'
-              : 'bg-slate-900/85 text-slate-200 border border-slate-700/60'
-          }`}
+      {showLabel && (
+        <Html
+          position={[0, labelHeight, 0]}
+          center
+          distanceFactor={90}
+          occlude={false}
+          style={{
+            pointerEvents: 'none',
+            userSelect: 'none',
+            transition: 'all 0.2s ease',
+            opacity: isSelected ? 1 : activeHover ? 0.95 : 0.8,
+            transform: isSelected ? 'scale(1.15)' : 'scale(1.0)',
+          }}
         >
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          {building.name}
-        </div>
-      </Html>
+          <div
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shadow-lg backdrop-blur-md transition-all ${
+              isSelected
+                ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-300 ring-offset-2 ring-offset-slate-950'
+                : activeHover
+                ? 'bg-blue-600 text-white ring-2 ring-blue-400'
+                : 'bg-slate-900/85 text-slate-200 border border-slate-700/60'
+            }`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            {building.name}
+          </div>
+        </Html>
+      )}
     </group>
   );
 };

@@ -1,0 +1,310 @@
+import * as THREE from 'three';
+import {
+  MeshBVH,
+  SAH,
+  StaticGeometryGenerator,
+  ExtendedTriangle,
+} from 'three-mesh-bvh';
+
+export interface CapsuleResolveResult {
+  grounded: boolean;
+  feetY: number;
+}
+
+const _ray = new THREE.Ray();
+const _downDir = new THREE.Vector3(0, -1, 0);
+const _box = new THREE.Box3();
+const _triPoint = new THREE.Vector3();
+const _capsulePoint = new THREE.Vector3();
+const _pushDir = new THREE.Vector3();
+const _normal = new THREE.Vector3();
+const _probeSeg = new THREE.Line3();
+
+export class CampusCollider {
+  readonly geometry: THREE.BufferGeometry;
+  readonly bvh: MeshBVH;
+  readonly mesh: THREE.Mesh;
+  readonly boundaryBoxes: THREE.Box3[];
+
+  private constructor(
+    geometry: THREE.BufferGeometry,
+    bvh: MeshBVH,
+    mesh: THREE.Mesh,
+    boundaryBoxes: THREE.Box3[]
+  ) {
+    this.geometry = geometry;
+    this.bvh = bvh;
+    this.mesh = mesh;
+    this.boundaryBoxes = boundaryBoxes;
+  }
+
+  /**
+   * Compile all static campus meshes & tactical cover props under `root` into a world-space MeshBVH,
+   * and collect invisible perimeter boundary walls for player capsule containment.
+   */
+  static fromObject3D(root: THREE.Object3D): CampusCollider {
+    root.updateMatrixWorld(true);
+
+    const meshes: THREE.Mesh[] = [];
+    const boundaryBoxes: THREE.Box3[] = [];
+
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+      if (obj.userData?.noCollide) return;
+
+      if (obj.userData?.arenaBoundary) {
+        const box = new THREE.Box3().setFromObject(obj);
+        boundaryBoxes.push(box);
+        return;
+      }
+
+      if (!obj.userData?.noBulletHit) {
+        meshes.push(obj);
+      }
+    });
+
+    const generator = new StaticGeometryGenerator(meshes);
+    generator.attributes = ['position'];
+    generator.applyWorldTransforms = true;
+
+    const mergedGeometry = generator.generate();
+    const bvh = new MeshBVH(mergedGeometry, {
+      strategy: SAH,
+      maxLeafTris: 10,
+    });
+    mergedGeometry.boundsTree = bvh;
+
+    const colliderMesh = new THREE.Mesh(
+      mergedGeometry,
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+
+    return new CampusCollider(mergedGeometry, bvh, colliderMesh, boundaryBoxes);
+  }
+
+  /**
+   * Raycast against the static campus BVH in world space.
+   */
+  raycast(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    near = 0,
+    far = 500
+  ): THREE.Intersection | null {
+    _ray.origin.copy(origin);
+    _ray.direction.copy(direction).normalize();
+    return this.bvh.raycastFirst(_ray, THREE.DoubleSide, near, far) ?? null;
+  }
+
+  /**
+   * Resolve capsule collisions against the static campus BVH.
+   * Mutates `segment` (bottom sphere center -> top sphere center) and `velocity`.
+   */
+  resolveCapsule(
+    segment: THREE.Line3,
+    radius: number,
+    capsuleHeight: number,
+    velocity: THREE.Vector3,
+    wasGrounded: boolean,
+    justJumped: boolean,
+    desiredStepDx: number,
+    desiredStepDz: number,
+    maxStepHeight = 0.65
+  ): CapsuleResolveResult {
+    let grounded = false;
+    let blockedHorizontally = false;
+    const preStepFeetY = segment.start.y - radius;
+
+    const iterations = 3;
+    for (let iter = 0; iter < iterations; iter++) {
+      _box.makeEmpty();
+      _box.expandByPoint(segment.start);
+      _box.expandByPoint(segment.end);
+      _box.expandByScalar(radius + 0.05);
+
+      this.bvh.shapecast({
+        intersectsBounds: (box) => box.intersectsBox(_box),
+        intersectsTriangle: (tri: ExtendedTriangle) => {
+          const dist = tri.closestPointToSegment(
+            segment,
+            _triPoint,
+            _capsulePoint
+          );
+          if (dist >= radius) return false;
+
+          const depth = radius - dist;
+          if (dist < 1e-6) {
+            tri.getNormal(_normal);
+            if (_normal.lengthSq() < 1e-6) {
+              _pushDir.set(0, 1, 0);
+            } else {
+              _pushDir.copy(_normal).normalize();
+              if (Math.abs(_pushDir.y) > 0.5 && _pushDir.y < 0) {
+                _pushDir.negate();
+              }
+            }
+          } else {
+            _pushDir.subVectors(_capsulePoint, _triPoint).divideScalar(dist);
+          }
+
+          if (_pushDir.y > 0.58) {
+            // Walkable floor / stair top / ramp
+            segment.start.addScaledVector(_pushDir, depth);
+            segment.end.addScaledVector(_pushDir, depth);
+            grounded = true;
+            if (velocity.y < 0) velocity.y = 0;
+          } else if (_pushDir.y < -0.58) {
+            // Ceiling / overhang
+            segment.start.addScaledVector(_pushDir, depth);
+            segment.end.addScaledVector(_pushDir, depth);
+            if (velocity.y > 0) velocity.y = 0;
+          } else {
+            // Vertical wall / curb: keep push horizontal so player slides cleanly along walls
+            _pushDir.y = 0;
+            const lenSq = _pushDir.lengthSq();
+            if (lenSq > 1e-6) {
+              _pushDir.divideScalar(Math.sqrt(lenSq));
+              segment.start.addScaledVector(_pushDir, depth);
+              segment.end.addScaledVector(_pushDir, depth);
+
+              if (_triPoint.y - preStepFeetY <= maxStepHeight) {
+                blockedHorizontally = true;
+              }
+            }
+          }
+
+          // Keep bounds box fresh for remaining triangles in this pass
+          _box.makeEmpty();
+          _box.expandByPoint(segment.start);
+          _box.expandByPoint(segment.end);
+          _box.expandByScalar(radius + 0.05);
+
+          return false;
+        },
+      });
+    }
+
+    // Stair / curb step-up assist when horizontal motion was stopped by a low ledge
+    if (
+      blockedHorizontally &&
+      wasGrounded &&
+      !justJumped &&
+      (Math.abs(desiredStepDx) > 1e-5 || Math.abs(desiredStepDz) > 1e-5)
+    ) {
+      const probeX = segment.start.x + desiredStepDx;
+      const probeZ = segment.start.z + desiredStepDz;
+      _ray.origin.set(probeX, preStepFeetY + maxStepHeight + 0.08, probeZ);
+      _ray.direction.copy(_downDir);
+
+      const stepHit = this.bvh.raycastFirst(
+        _ray,
+        THREE.DoubleSide,
+        0.02,
+        maxStepHeight + 0.1
+      );
+
+      if (
+        stepHit &&
+        stepHit.point.y > preStepFeetY + 0.02 &&
+        stepHit.point.y <= preStepFeetY + maxStepHeight + 0.02
+      ) {
+        const hitNormalY = stepHit.face ? Math.abs(stepHit.face.normal.y) : 1;
+        if (hitNormalY > 0.65) {
+          // Verify headroom at stepped-up position
+          const targetStartY = stepHit.point.y + radius + 0.01;
+          const targetEndY = stepHit.point.y + capsuleHeight - radius + 0.01;
+          _probeSeg.start.set(probeX, targetStartY, probeZ);
+          _probeSeg.end.set(probeX, targetEndY, probeZ);
+
+          let hasObstacle = false;
+          _box.makeEmpty();
+          _box.expandByPoint(_probeSeg.start);
+          _box.expandByPoint(_probeSeg.end);
+          _box.expandByScalar(radius * 0.9);
+
+          this.bvh.shapecast({
+            intersectsBounds: (box) => box.intersectsBox(_box),
+            intersectsTriangle: (tri: ExtendedTriangle) => {
+              const d = tri.closestPointToSegment(
+                _probeSeg,
+                _triPoint,
+                _capsulePoint
+              );
+              if (d < radius * 0.85 && _triPoint.y > stepHit.point.y + 0.05) {
+                hasObstacle = true;
+                return true;
+              }
+              return false;
+            },
+          });
+
+          if (!hasObstacle) {
+            segment.start.copy(_probeSeg.start);
+            segment.end.copy(_probeSeg.end);
+            velocity.y = 0;
+            grounded = true;
+          }
+        }
+      }
+    }
+
+    // Ground snap for smooth stair descent & slope following
+    let feetY = segment.start.y - radius;
+    if (!grounded && wasGrounded && !justJumped && velocity.y <= 0) {
+      _ray.origin.set(segment.start.x, feetY + 0.25, segment.start.z);
+      _ray.direction.copy(_downDir);
+      const snapHit = this.bvh.raycastFirst(_ray, THREE.DoubleSide, 0, 0.55);
+      if (snapHit && snapHit.point.y >= feetY - 0.3 && snapHit.point.y <= feetY + 0.05) {
+        const dy = snapHit.point.y - feetY;
+        segment.start.y += dy;
+        segment.end.y += dy;
+        velocity.y = 0;
+        grounded = true;
+        feetY = snapHit.point.y;
+      }
+    }
+
+    // Enforce invisible perimeter boundary walls on player capsule
+    for (let b = 0; b < this.boundaryBoxes.length; b++) {
+      const wall = this.boundaryBoxes[b];
+      const cx = Math.max(wall.min.x, Math.min(wall.max.x, segment.start.x));
+      const cy = Math.max(wall.min.y, Math.min(wall.max.y, segment.start.y));
+      const cz = Math.max(wall.min.z, Math.min(wall.max.z, segment.start.z));
+
+      const dx = segment.start.x - cx;
+      const dz = segment.start.z - cz;
+      const dy = segment.start.y - cy;
+
+      if (dy <= capsuleHeight && dx * dx + dz * dz < radius * radius) {
+        const dist = Math.hypot(dx, dz);
+        if (dist > 1e-6) {
+          const push = radius - dist;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          segment.start.x += nx * push;
+          segment.end.x += nx * push;
+          segment.start.z += nz * push;
+          segment.end.z += nz * push;
+        }
+      }
+    }
+
+    // Safety floor clamp so player can never fall below the terrain plane
+    if (feetY < -0.05) {
+      const fixY = 0.01 - feetY;
+      segment.start.y += fixY;
+      segment.end.y += fixY;
+      if (velocity.y < 0) velocity.y = 0;
+      grounded = true;
+      feetY = 0.01;
+    }
+
+    return { grounded, feetY };
+  }
+
+  dispose(): void {
+    this.geometry.disposeBoundsTree?.();
+    this.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+  }
+}

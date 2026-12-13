@@ -1,0 +1,55 @@
+import { WeaponConfig, WeaponId } from '../types';
+
+export const WEAPONS: Record<WeaponId, WeaponConfig> = {
+  rifle: {
+    id: 'rifle',
+    name: 'Vanguard AR-15',
+    slot: 1,
+    isAutomatic: true,
+    damage: 24,
+    fireRateMs: 110,
+    magSize: 30,
+    reserveMax: 120,
+    reloadTimeMs: 1500,
+    range: 220,
+    spread: 0.008,
+    recoilKick: 0.09,
+    color: '#38bdf8',
+  },
+  smg: {
+    id: 'smg',
+    name: 'Campus PDW-9',
+    slot: 2,
+    isAutomatic: true,
+    damage: 16,
+    fireRateMs: 75,
+    magSize: 35,
+    reserveMax: 140,
+    reloadTimeMs: 1250,
+    range: 140,
+    spread: 0.016,
+    recoilKick: 0.06,
+    color: '#fbbf24',
+  },
+  pistol: {
+    id: 'pistol',
+    name: 'Tactical P-226',
+    slot: 3,
+    isAutomatic: false,
+    damage: 34,
+    fireRateMs: 240,
+    magSize: 12,
+    reserveMax: 60,
+    reloadTimeMs: 1100,
+    range: 110,
+    spread: 0.005,
+    recoilKick: 0.11,
+    color: '#34d399',
+  },
+};
+
+export const WEAPON_LIST: WeaponConfig[] = [
+  WEAPONS.rifle,
+  WEAPONS.smg,
+  WEAPONS.pistol,
+];

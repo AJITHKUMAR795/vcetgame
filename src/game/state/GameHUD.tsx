@@ -1,0 +1,461 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Heart,
+  Shield,
+  Wifi,
+  WifiOff,
+  Sun,
+  Moon,
+  Users,
+  MapPin,
+  RotateCcw,
+  Play,
+} from 'lucide-react';
+import { useGame } from './GameContext';
+import { ModeToggle } from './ModeToggle';
+import { WEAPON_LIST, WEAPONS } from '../weapons/weaponsConfig';
+import { SolarState } from '@/utils/solarTime';
+
+interface GameHUDProps {
+  solarState: SolarState;
+  onToggleTimePanel: () => void;
+}
+
+const DynamicCrosshair: React.FC<{ isReloading: boolean }> = ({ isReloading }) => {
+  const { crosshairSpreadRef } = useGame();
+  const topRef = useRef<HTMLSpanElement>(null);
+  const bottomRef = useRef<HTMLSpanElement>(null);
+  const leftRef = useRef<HTMLSpanElement>(null);
+  const rightRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      const spread = crosshairSpreadRef.current;
+      spread.fireBloom *= Math.exp(-12 * dt);
+      if (spread.fireBloom < 0.05) spread.fireBloom = 0;
+
+      const gap = 5 + spread.moveSpread + spread.fireBloom + (isReloading ? 6 : 0);
+
+      if (topRef.current) {
+        topRef.current.style.transform = `translate(-50%, ${-gap}px)`;
+      }
+      if (bottomRef.current) {
+        bottomRef.current.style.transform = `translate(-50%, ${gap}px)`;
+      }
+      if (leftRef.current) {
+        leftRef.current.style.transform = `translate(${-gap}px, -50%)`;
+      }
+      if (rightRef.current) {
+        rightRef.current.style.transform = `translate(${gap}px, -50%)`;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [crosshairSpreadRef, isReloading]);
+
+  return (
+    <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
+      <div className="relative w-16 h-16">
+        {/* Center Dot */}
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+        {/* Dynamic Expanding Ticks */}
+        <span
+          ref={topRef}
+          className="absolute left-1/2 top-1/2 w-0.5 h-2.5 bg-white/90 rounded-full shadow-[0_0_4px_rgba(0,0,0,0.8)] -mt-2.5"
+        />
+        <span
+          ref={bottomRef}
+          className="absolute left-1/2 top-1/2 w-0.5 h-2.5 bg-white/90 rounded-full shadow-[0_0_4px_rgba(0,0,0,0.8)]"
+        />
+        <span
+          ref={leftRef}
+          className="absolute left-1/2 top-1/2 h-0.5 w-2.5 bg-white/90 rounded-full shadow-[0_0_4px_rgba(0,0,0,0.8)] -ml-2.5"
+        />
+        <span
+          ref={rightRef}
+          className="absolute left-1/2 top-1/2 h-0.5 w-2.5 bg-white/90 rounded-full shadow-[0_0_4px_rgba(0,0,0,0.8)]"
+        />
+      </div>
+    </div>
+  );
+};
+
+export const GameHUD: React.FC<GameHUDProps> = ({
+  solarState,
+  onToggleTimePanel,
+}) => {
+  const {
+    playerStats,
+    remotePlayers,
+    networkStatus,
+    isPointerLocked,
+    hasEnteredArena,
+    isColliderReady,
+    isDebugCoordsEnabled,
+    debugCoords,
+    logCurrentCoords,
+    requestPointerLock,
+    switchWeapon,
+    respawnPlayer,
+    setMode,
+  } = useGame();
+
+  const [reloadProgress, setReloadProgress] = useState(0);
+  const [reloadRemainingSec, setReloadRemainingSec] = useState(0);
+
+  const activeWeapon = WEAPONS[playerStats.activeWeaponId];
+  const magCount = playerStats.magAmmo[playerStats.activeWeaponId];
+  const reserveCount = playerStats.reserveAmmo[playerStats.activeWeaponId];
+
+  useEffect(() => {
+    if (!playerStats.isReloading) {
+      setReloadProgress(0);
+      setReloadRemainingSec(0);
+      return;
+    }
+
+    let rafId = 0;
+    const updateReload = () => {
+      const elapsed = performance.now() - playerStats.reloadStartedAt;
+      const duration = Math.max(1, playerStats.reloadDurationMs);
+      const pct = Math.max(0, Math.min(1, elapsed / duration));
+      setReloadProgress(pct);
+      setReloadRemainingSec(Math.max(0, (duration - elapsed) / 1000));
+      if (pct < 1) {
+        rafId = requestAnimationFrame(updateReload);
+      }
+    };
+
+    rafId = requestAnimationFrame(updateReload);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    playerStats.isReloading,
+    playerStats.reloadStartedAt,
+    playerStats.reloadDurationMs,
+  ]);
+
+  const isLowAmmo = magCount > 0 && magCount <= Math.ceil(activeWeapon.magSize * 0.3);
+
+  return (
+    <div className="fixed inset-0 z-30 pointer-events-none select-none font-sans">
+      {/* Top Bar */}
+      <div className="flex items-start justify-between p-4 gap-3">
+        {/* Top-Left: Arena Branding + Mode Switcher + Solar Time + Debug Coords */}
+        <div className="flex flex-col items-start gap-2">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl shadow-xl">
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center font-black text-slate-950 text-[11px] tracking-wider">
+                VCET
+              </div>
+              <div className="hidden sm:block">
+                <div className="text-xs font-extrabold text-white tracking-wide">
+                  VCET Campus Arena
+                </div>
+                <div className="text-[10px] text-emerald-400 font-semibold">
+                  {isColliderReady ? 'BVH Physics Active' : 'Building Colliders...'}
+                </div>
+              </div>
+            </div>
+
+            <ModeToggle />
+
+            <button
+              type="button"
+              onClick={onToggleTimePanel}
+              title="Adjust Erode Solar Lighting"
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-slate-800 text-xs font-mono font-bold text-slate-200 backdrop-blur-xl transition shadow-lg"
+            >
+              {solarState.isNight ? (
+                <Moon className="w-3.5 h-3.5 text-sky-300" />
+              ) : (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span>{solarState.formattedTime}</span>
+            </button>
+          </div>
+
+          {/* Live Spawn Debug Coordinate Overlay (Toggle with Key P) */}
+          {isDebugCoordsEnabled && (
+            <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-950/90 border border-cyan-500/40 backdrop-blur-xl shadow-xl text-[11px] font-mono">
+              <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <div className="text-slate-200">
+                <span className="text-cyan-400 font-bold">SPAWN DEBUG</span>{' '}
+                <span>
+                  ({debugCoords.x.toFixed(2)}, {debugCoords.y.toFixed(2)},{' '}
+                  {debugCoords.z.toFixed(2)})
+                </span>
+                <span className="text-slate-500"> • </span>
+                <span className="text-slate-300">yaw {debugCoords.yaw.toFixed(2)}</span>
+                <span className="text-slate-500"> • </span>
+                <span
+                  className={
+                    debugCoords.isGrounded ? 'text-emerald-400' : 'text-amber-400'
+                  }
+                >
+                  {debugCoords.isGrounded ? 'GROUND' : 'AIR'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={logCurrentCoords}
+                className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 font-bold border border-cyan-500/30 transition"
+              >
+                Log
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: Network Status & Match Telemetry */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs">
+            {networkStatus === 'connected' ? (
+              <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span className="font-semibold text-slate-200 capitalize">
+              {networkStatus === 'offline-practice' ? 'Offline Arena' : networkStatus}
+            </span>
+            <span className="text-slate-600">|</span>
+            <Users className="w-3.5 h-3.5 text-sky-400" />
+            <span className="font-mono font-bold text-white">
+              {remotePlayers.length + 1}
+            </span>
+          </div>
+
+          <div className="hidden sm:flex items-center gap-3 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs font-mono">
+            <div>
+              <span className="text-slate-400">K </span>
+              <span className="text-emerald-400 font-bold">{playerStats.kills}</span>
+            </div>
+            <div>
+              <span className="text-slate-400">D </span>
+              <span className="text-rose-400 font-bold">{playerStats.deaths}</span>
+            </div>
+            <div>
+              <span className="text-slate-400">PTS </span>
+              <span className="text-amber-400 font-bold">{playerStats.score}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Center Dynamic Crosshair (when pointer locked) OR Start / Pause Menu */}
+      {isPointerLocked ? (
+        <DynamicCrosshair isReloading={playerStats.isReloading} />
+      ) : (
+        <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[2px]">
+          <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-950/92 border border-slate-700/80 backdrop-blur-xl p-6 text-center shadow-2xl">
+            <div className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-1">
+              {hasEnteredArena ? 'Paused • ESC to Unlock' : 'FPS Arena Ready'}
+            </div>
+            <h2 className="text-xl font-extrabold text-white mb-2">
+              {hasEnteredArena ? 'Game Paused' : 'VCET 3D Campus Arena'}
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed mb-4">
+              {hasEnteredArena
+                ? 'Cursor unlocked. Resume play, reset to the central courtyard spawn, or switch to Explorer Mode.'
+                : 'Spawned in the Central Campus Courtyard Plaza. Lock your cursor to look around and test weapons on campus.'}
+            </p>
+
+            {/* Keybindings Grid */}
+            <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mb-5">
+              <div>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">WASD</kbd>{' '}
+                Move
+              </div>
+              <div>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB</kbd>{' '}
+                Shoot (Hold Auto)
+              </div>
+              <div>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Shift</kbd>{' '}
+                Sprint
+              </div>
+              <div>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Space</kbd>{' '}
+                Jump
+              </div>
+              <div>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">1-3</kbd>{' '}
+                Weapons / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">R</kbd> Reload
+              </div>
+              <div>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">P</kbd>{' '}
+                Debug Coords
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={requestPointerLock}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black tracking-wide shadow-lg shadow-emerald-500/25 transition"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>{hasEnteredArena ? 'Click to Play (Resume)' : 'Click to Play'}</span>
+              </button>
+
+              {hasEnteredArena && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    respawnPlayer();
+                    requestPointerLock();
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Respawn</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setMode('explorer')}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
+              >
+                Explore Campus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom HUD Row */}
+      <div className="fixed bottom-0 inset-x-0 p-4 flex items-end justify-between gap-4">
+        {/* Bottom-Left: Health & Armor */}
+        <div className="w-60 rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl p-3.5 shadow-2xl space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-bold text-rose-400">
+              <Heart className="w-3.5 h-3.5" />
+              HP
+            </span>
+            <span className="font-mono font-extrabold text-white">
+              {playerStats.health} / {playerStats.maxHealth}
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-rose-500 to-emerald-400 transition-all duration-150"
+              style={{
+                width: `${(playerStats.health / playerStats.maxHealth) * 100}%`,
+              }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-xs pt-0.5">
+            <span className="flex items-center gap-1.5 font-bold text-sky-400">
+              <Shield className="w-3.5 h-3.5" />
+              ARMOR
+            </span>
+            <span className="font-mono font-extrabold text-white">
+              {playerStats.armor}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-sky-400 transition-all duration-150"
+              style={{
+                width: `${(playerStats.armor / playerStats.maxArmor) * 100}%`,
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Bottom-Right: Weapon Slots & Ammo + Reload Timer */}
+        <div className="pointer-events-auto flex flex-col items-end gap-2">
+          {/* Weapon Slot Selector */}
+          <div className="flex items-center gap-1.5">
+            {WEAPON_LIST.map((w) => {
+              const active = w.id === playerStats.activeWeaponId;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => switchWeapon(w.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                    active
+                      ? 'bg-slate-100 text-slate-950 border-white shadow-md'
+                      : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  [{w.slot}] {w.id.toUpperCase()}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Weapon Ammo Card */}
+          <div className="min-w-[235px] rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl px-4 py-3 shadow-2xl space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-200 uppercase tracking-wider">
+                    {activeWeapon.name}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono font-bold text-sky-300">
+                    {activeWeapon.isAutomatic ? 'AUTO' : 'SEMI'}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">
+                  {playerStats.isReloading ? (
+                    <span className="text-amber-400 font-bold">
+                      RELOADING {reloadRemainingSec.toFixed(1)}s
+                    </span>
+                  ) : magCount === 0 ? (
+                    <span className="text-rose-400 font-bold animate-pulse">
+                      EMPTY • PRESS [R] TO RELOAD
+                    </span>
+                  ) : (
+                    <span>[R] Reload • [LMB] Fire</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="text-right font-mono">
+                <span
+                  className={`text-2xl font-black ${
+                    magCount === 0
+                      ? 'text-rose-400'
+                      : isLowAmmo
+                      ? 'text-amber-400'
+                      : 'text-white'
+                  }`}
+                >
+                  {magCount}
+                </span>
+                <span className="text-xs text-slate-400 font-bold">
+                  {' '}
+                  / {reserveCount}
+                </span>
+              </div>
+            </div>
+
+            {/* Reload Progress Bar */}
+            {playerStats.isReloading && (
+              <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-[width] duration-75"
+                  style={{ width: `${reloadProgress * 100}%` }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

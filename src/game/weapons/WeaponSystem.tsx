@@ -1,0 +1,687 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { useFrame, useThree } from '@react-three/fiber';
+import { useGame } from '../state/GameContext';
+import { WEAPONS } from './weaponsConfig';
+import { networkManager } from '../network/NetworkManager';
+
+const TRACER_POOL_SIZE = 16;
+const SPARK_POOL_SIZE = 120;
+const IMPACT_POOL_SIZE = 12;
+
+interface TracerSlot {
+  active: boolean;
+  age: number;
+  maxAge: number;
+}
+
+interface SparkSlot {
+  active: boolean;
+  age: number;
+  maxAge: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+}
+
+interface ImpactSlot {
+  active: boolean;
+  age: number;
+  maxAge: number;
+}
+
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _rayOrigin = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _spreadVec = new THREE.Vector3();
+const _muzzleWorld = new THREE.Vector3();
+const _hitPoint = new THREE.Vector3();
+const _hitNormal = new THREE.Vector3();
+const _tracerDelta = new THREE.Vector3();
+const _tracerMid = new THREE.Vector3();
+const _sparkQuat = new THREE.Quaternion();
+const _sparkScale = new THREE.Vector3();
+const _sparkMatrix = new THREE.Matrix4();
+const _sparkVelDir = new THREE.Vector3();
+const _tangent1 = new THREE.Vector3();
+const _tangent2 = new THREE.Vector3();
+const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+
+export const WeaponSystem: React.FC = () => {
+  const { camera, gl, scene } = useThree();
+  const {
+    campusColliderRef,
+    crosshairSpreadRef,
+    playerStats,
+    playerTransformRef,
+    fireWeapon,
+  } = useGame();
+
+  // Camera-locked viewmodel hierarchy (zero frame-lag attachment)
+  const cameraRigRef = useRef<THREE.Group | null>(null);
+  const weaponPivotRef = useRef<THREE.Group | null>(null);
+  const muzzleTipRef = useRef<THREE.Group | null>(null);
+  const muzzleMeshRef = useRef<THREE.Mesh | null>(null);
+  const muzzleLightRef = useRef<THREE.PointLight | null>(null);
+
+  // World-space VFX pools
+  const tracerMeshesRef = useRef<(THREE.Mesh | null)[]>([]);
+  const tracerDataRef = useRef<TracerSlot[]>(
+    Array.from({ length: TRACER_POOL_SIZE }, () => ({
+      active: false,
+      age: 0,
+      maxAge: 0.11,
+    }))
+  );
+  const tracerCursorRef = useRef(0);
+
+  const sparkInstancedRef = useRef<THREE.InstancedMesh | null>(null);
+  const sparkDataRef = useRef<SparkSlot[]>(
+    Array.from({ length: SPARK_POOL_SIZE }, () => ({
+      active: false,
+      age: 0,
+      maxAge: 0.28,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+    }))
+  );
+  const sparkCursorRef = useRef(0);
+
+  const impactMeshesRef = useRef<(THREE.Mesh | null)[]>([]);
+  const impactDataRef = useRef<ImpactSlot[]>(
+    Array.from({ length: IMPACT_POOL_SIZE }, () => ({
+      active: false,
+      age: 0,
+      maxAge: 0.16,
+    }))
+  );
+  const impactCursorRef = useRef(0);
+
+  // Animation & input state
+  const isMouseDownRef = useRef(false);
+  const recoilZRef = useRef(0);
+  const recoilPitchRef = useRef(0);
+  const recoilRollRef = useRef(0);
+  const flashTimerRef = useRef(0);
+  const bobClockRef = useRef(0);
+  const reloadAnimRef = useRef(0);
+
+  const activeWeapon = WEAPONS[playerStats.activeWeaponId];
+
+  // Shared geometries for pooled VFX
+  const tracerGeo = useMemo(
+    () => new THREE.CylinderGeometry(0.016, 0.016, 1, 6, 1, true),
+    []
+  );
+  const sparkGeo = useMemo(() => new THREE.BoxGeometry(0.045, 0.045, 0.14), []);
+  const sparkMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    []
+  );
+  const impactGeo = useMemo(() => new THREE.SphereGeometry(0.14, 10, 10), []);
+
+  useEffect(() => {
+    if (sparkInstancedRef.current) {
+      for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+        sparkInstancedRef.current.setMatrixAt(i, _zeroMatrix);
+      }
+      sparkInstancedRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    return () => {
+      tracerGeo.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
+      impactGeo.dispose();
+    };
+  }, [tracerGeo, sparkGeo, sparkMat, impactGeo]);
+
+  // Attach viewmodel rig directly to camera so turning never lags by 1 frame
+  useEffect(() => {
+    const rig = cameraRigRef.current;
+    if (!rig) return;
+
+    const wasCameraInScene = camera.parent === scene;
+    if (!wasCameraInScene) {
+      scene.add(camera);
+    }
+    camera.add(rig);
+
+    return () => {
+      camera.remove(rig);
+      if (!wasCameraInScene && camera.parent === scene) {
+        scene.remove(camera);
+      }
+    };
+  }, [camera, scene]);
+
+  const spawnTracer = useCallback(
+    (start: THREE.Vector3, end: THREE.Vector3, colorHex: string) => {
+      const idx = tracerCursorRef.current;
+      tracerCursorRef.current = (idx + 1) % TRACER_POOL_SIZE;
+
+      const mesh = tracerMeshesRef.current[idx];
+      const slot = tracerDataRef.current[idx];
+      if (!mesh || !slot) return;
+
+      _tracerDelta.subVectors(end, start);
+      const dist = _tracerDelta.length();
+      if (dist < 0.05) return;
+
+      _tracerMid.addVectors(start, end).multiplyScalar(0.5);
+      mesh.position.copy(_tracerMid);
+      mesh.scale.set(1, dist, 1);
+      mesh.quaternion.setFromUnitVectors(
+        _upAxis,
+        _tracerDelta.divideScalar(dist)
+      );
+
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      mat.color.set(colorHex);
+      mat.opacity = 0.95;
+
+      mesh.visible = true;
+      slot.active = true;
+      slot.age = 0;
+      slot.maxAge = 0.1;
+    },
+    []
+  );
+
+  const spawnImpactSparks = useCallback(
+    (point: THREE.Vector3, normal: THREE.Vector3) => {
+      // Build orthonormal basis around hit surface normal
+      if (Math.abs(normal.y) < 0.9) {
+        _tangent1.set(0, 1, 0).cross(normal).normalize();
+      } else {
+        _tangent1.set(1, 0, 0).cross(normal).normalize();
+      }
+      _tangent2.crossVectors(normal, _tangent1).normalize();
+
+      const sparkCount = 12;
+      for (let i = 0; i < sparkCount; i++) {
+        const idx = sparkCursorRef.current;
+        sparkCursorRef.current = (idx + 1) % SPARK_POOL_SIZE;
+        const slot = sparkDataRef.current[idx];
+
+        slot.active = true;
+        slot.age = 0;
+        slot.maxAge = 0.22 + Math.random() * 0.18;
+        slot.pos.copy(point).addScaledVector(normal, 0.04);
+
+        const angle = Math.random() * Math.PI * 2;
+        const radial = 0.35 + Math.random() * 0.75;
+        const out = 0.45 + Math.random() * 0.85;
+        const speed = 4.5 + Math.random() * 6.5;
+
+        _sparkVelDir
+          .set(0, 0, 0)
+          .addScaledVector(normal, out)
+          .addScaledVector(_tangent1, Math.cos(angle) * radial)
+          .addScaledVector(_tangent2, Math.sin(angle) * radial)
+          .normalize()
+          .multiplyScalar(speed);
+
+        slot.vel.copy(_sparkVelDir);
+      }
+
+      // Impact glow flash
+      const impIdx = impactCursorRef.current;
+      impactCursorRef.current = (impIdx + 1) % IMPACT_POOL_SIZE;
+      const impMesh = impactMeshesRef.current[impIdx];
+      const impSlot = impactDataRef.current[impIdx];
+      if (impMesh && impSlot) {
+        impMesh.position.copy(point).addScaledVector(normal, 0.05);
+        impMesh.scale.setScalar(1);
+        (impMesh.material as THREE.MeshBasicMaterial).opacity = 0.95;
+        impMesh.visible = true;
+        impSlot.active = true;
+        impSlot.age = 0;
+        impSlot.maxAge = 0.14;
+      }
+    },
+    []
+  );
+
+  const tryShoot = useCallback(() => {
+    if (document.pointerLockElement !== gl.domElement) return;
+
+    const didFire = fireWeapon();
+    if (!didFire) return;
+
+    const weapon = WEAPONS[playerStats.activeWeaponId];
+
+    // Recoil kickback & muzzle flash
+    recoilZRef.current = weapon.recoilKick;
+    recoilPitchRef.current = weapon.recoilKick * 1.45;
+    recoilRollRef.current = (Math.random() - 0.5) * 0.09;
+    flashTimerRef.current = 0.045;
+
+    if (muzzleMeshRef.current) {
+      muzzleMeshRef.current.rotation.z = Math.random() * Math.PI * 2;
+    }
+
+    // Hitscan raycast from center of camera
+    camera.getWorldPosition(_rayOrigin);
+    camera.getWorldDirection(_rayDir);
+
+    // Apply subtle movement + weapon spread
+    const speedXZ = Math.hypot(
+      playerTransformRef.current.velocity[0],
+      playerTransformRef.current.velocity[2]
+    );
+    const totalSpread = weapon.spread + (speedXZ > 0.5 ? 0.008 : 0);
+    if (totalSpread > 0) {
+      _spreadVec.set(
+        (Math.random() - 0.5) * totalSpread,
+        (Math.random() - 0.5) * totalSpread,
+        (Math.random() - 0.5) * totalSpread
+      );
+      _rayDir.add(_spreadVec).normalize();
+    }
+
+    const hit = campusColliderRef.current?.raycast(
+      _rayOrigin,
+      _rayDir,
+      0.2,
+      weapon.range
+    );
+
+    if (hit) {
+      _hitPoint.copy(hit.point);
+      if (hit.face?.normal) {
+        _hitNormal.copy(hit.face.normal).normalize();
+      } else {
+        _hitNormal.copy(_rayDir).negate();
+      }
+      // Ensure normal faces back toward shooter for double-sided planes
+      if (_hitNormal.dot(_rayDir) > 0) {
+        _hitNormal.negate();
+      }
+      spawnImpactSparks(_hitPoint, _hitNormal);
+    } else {
+      _hitPoint.copy(_rayOrigin).addScaledVector(_rayDir, weapon.range);
+    }
+
+    // Muzzle barrel origin for tracer line
+    if (muzzleTipRef.current) {
+      muzzleTipRef.current.getWorldPosition(_muzzleWorld);
+    } else {
+      _muzzleWorld
+        .copy(_rayOrigin)
+        .addScaledVector(_rayDir, 0.7)
+        .add(new THREE.Vector3(0, -0.1, 0));
+    }
+
+    spawnTracer(_muzzleWorld, _hitPoint, weapon.color);
+
+    networkManager.sendShootEvent({
+      shooterId: networkManager.getLocalPlayerId(),
+      origin: [_rayOrigin.x, _rayOrigin.y, _rayOrigin.z],
+      direction: [_rayDir.x, _rayDir.y, _rayDir.z],
+      weaponId: playerStats.activeWeaponId,
+      timestamp: Date.now(),
+    });
+  }, [
+    gl,
+    fireWeapon,
+    playerStats.activeWeaponId,
+    camera,
+    playerTransformRef,
+    campusColliderRef,
+    spawnImpactSparks,
+    spawnTracer,
+  ]);
+
+  // Mouse input listeners (supports click & hold auto-fire)
+  useEffect(() => {
+    const handleMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if (document.pointerLockElement !== gl.domElement) return;
+      isMouseDownRef.current = true;
+      tryShoot();
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        isMouseDownRef.current = false;
+      }
+    };
+
+    const resetMouse = () => {
+      isMouseDownRef.current = false;
+    };
+
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('blur', resetMouse);
+    document.addEventListener('pointerlockchange', resetMouse);
+
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('blur', resetMouse);
+      document.removeEventListener('pointerlockchange', resetMouse);
+    };
+  }, [gl, tryShoot]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+
+    // 1. Hold-to-auto-fire
+    if (
+      isMouseDownRef.current &&
+      activeWeapon.isAutomatic &&
+      document.pointerLockElement === gl.domElement
+    ) {
+      tryShoot();
+    }
+
+    // 2. Viewmodel walk/sprint bobbing, recoil recovery, and reload tilt
+    const vel = playerTransformRef.current.velocity;
+    const speedXZ = Math.hypot(vel[0], vel[2]);
+    const isMoving = speedXZ > 0.5 && playerTransformRef.current.isGrounded;
+    const bobRate = playerTransformRef.current.isSprinting ? 13 : isMoving ? 9.5 : 2.1;
+    bobClockRef.current += dt * bobRate;
+
+    const bobX = isMoving ? Math.cos(bobClockRef.current * 0.5) * 0.014 : Math.cos(bobClockRef.current) * 0.002;
+    const bobY = isMoving ? Math.abs(Math.sin(bobClockRef.current)) * 0.014 : Math.sin(bobClockRef.current) * 0.0025;
+
+    const decay = 1 - Math.exp(-18 * dt);
+    recoilZRef.current = THREE.MathUtils.lerp(recoilZRef.current, 0, decay);
+    recoilPitchRef.current = THREE.MathUtils.lerp(recoilPitchRef.current, 0, decay);
+    recoilRollRef.current = THREE.MathUtils.lerp(recoilRollRef.current, 0, decay);
+
+    const targetReload = playerStats.isReloading ? 1 : 0;
+    reloadAnimRef.current = THREE.MathUtils.lerp(
+      reloadAnimRef.current,
+      targetReload,
+      1 - Math.exp(-10 * dt)
+    );
+
+    if (weaponPivotRef.current) {
+      weaponPivotRef.current.position.set(
+        0.24 + bobX - reloadAnimRef.current * 0.05,
+        -0.21 + bobY - reloadAnimRef.current * 0.14,
+        -0.44 + recoilZRef.current + reloadAnimRef.current * 0.06
+      );
+      weaponPivotRef.current.rotation.set(
+        recoilPitchRef.current - reloadAnimRef.current * 0.52,
+        reloadAnimRef.current * 0.35,
+        recoilRollRef.current + reloadAnimRef.current * 0.42
+      );
+    }
+
+    // 3. Muzzle flash light & mesh
+    flashTimerRef.current = Math.max(0, flashTimerRef.current - dt);
+    const flashOn = flashTimerRef.current > 0;
+    if (muzzleMeshRef.current) {
+      muzzleMeshRef.current.visible = flashOn;
+    }
+    if (muzzleLightRef.current) {
+      muzzleLightRef.current.intensity = flashOn
+        ? 8 * (flashTimerRef.current / 0.045)
+        : 0;
+    }
+
+    // 4. Update fast-fading tracers
+    for (let i = 0; i < TRACER_POOL_SIZE; i++) {
+      const slot = tracerDataRef.current[i];
+      const mesh = tracerMeshesRef.current[i];
+      if (!slot.active || !mesh) continue;
+
+      slot.age += dt;
+      if (slot.age >= slot.maxAge) {
+        slot.active = false;
+        mesh.visible = false;
+      } else {
+        const life = 1 - slot.age / slot.maxAge;
+        (mesh.material as THREE.MeshBasicMaterial).opacity = life * 0.95;
+      }
+    }
+
+    // 5. Update pooled impact sparks
+    if (sparkInstancedRef.current) {
+      let dirty = false;
+      for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+        const s = sparkDataRef.current[i];
+        if (!s.active) continue;
+
+        dirty = true;
+        s.age += dt;
+        if (s.age >= s.maxAge) {
+          s.active = false;
+          sparkInstancedRef.current.setMatrixAt(i, _zeroMatrix);
+          continue;
+        }
+
+        s.vel.y -= 16 * dt;
+        s.vel.multiplyScalar(1 - 2.5 * dt);
+        s.pos.addScaledVector(s.vel, dt);
+
+        const life = 1 - s.age / s.maxAge;
+        if (s.vel.lengthSq() > 0.01) {
+          _sparkVelDir.copy(s.vel).normalize();
+          _sparkQuat.setFromUnitVectors(_upAxis, _sparkVelDir);
+        }
+        _sparkScale.set(life, life, life * 1.4);
+        _sparkMatrix.compose(s.pos, _sparkQuat, _sparkScale);
+        sparkInstancedRef.current.setMatrixAt(i, _sparkMatrix);
+      }
+      if (dirty) {
+        sparkInstancedRef.current.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // 6. Update pooled impact glow flashes
+    for (let i = 0; i < IMPACT_POOL_SIZE; i++) {
+      const imp = impactDataRef.current[i];
+      const mesh = impactMeshesRef.current[i];
+      if (!imp.active || !mesh) continue;
+
+      imp.age += dt;
+      if (imp.age >= imp.maxAge) {
+        imp.active = false;
+        mesh.visible = false;
+      } else {
+        const t = imp.age / imp.maxAge;
+        mesh.scale.setScalar(1 + t * 1.3);
+        (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
+      }
+    }
+  });
+
+  const isPistol = playerStats.activeWeaponId === 'pistol';
+  const isSmg = playerStats.activeWeaponId === 'smg';
+  const weaponScale = isPistol ? 0.78 : isSmg ? 0.9 : 1.0;
+
+  return (
+    <>
+      {/* Camera-attached Stylized Sci-Fi Rifle Viewmodel */}
+      <group ref={cameraRigRef}>
+        <group
+          ref={weaponPivotRef}
+          position={[0.24, -0.21, -0.44]}
+          scale={[weaponScale, weaponScale, weaponScale]}
+        >
+          {/* Upper Receiver */}
+          <mesh position={[0, 0.025, 0]}>
+            <boxGeometry args={[0.068, 0.068, 0.36]} />
+            <meshStandardMaterial color="#1e293b" metalness={0.75} roughness={0.28} />
+          </mesh>
+
+          {/* Lower Receiver */}
+          <mesh position={[0, -0.02, 0.03]}>
+            <boxGeometry args={[0.06, 0.048, 0.24]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.65} roughness={0.4} />
+          </mesh>
+
+          {/* Buttstock */}
+          {!isPistol && (
+            <mesh position={[0, -0.005, 0.22]}>
+              <boxGeometry args={[0.052, 0.075, 0.16]} />
+              <meshStandardMaterial color="#0f172a" metalness={0.5} roughness={0.5} />
+            </mesh>
+          )}
+
+          {/* Shrouded Handguard */}
+          {!isPistol && (
+            <mesh position={[0, 0.02, -0.22]}>
+              <boxGeometry args={[0.058, 0.056, 0.2]} />
+              <meshStandardMaterial color="#334155" metalness={0.7} roughness={0.32} />
+            </mesh>
+          )}
+
+          {/* Main Barrel */}
+          <mesh
+            position={[0, 0.025, isPistol ? -0.21 : -0.35]}
+            rotation={[Math.PI / 2, 0, 0]}
+          >
+            <cylinderGeometry args={[0.013, 0.015, isPistol ? 0.16 : 0.22, 10]} />
+            <meshStandardMaterial color="#64748b" metalness={0.9} roughness={0.2} />
+          </mesh>
+
+          {/* Muzzle Compensator */}
+          <mesh
+            position={[0, 0.025, isPistol ? -0.3 : -0.46]}
+            rotation={[Math.PI / 2, 0, 0]}
+          >
+            <cylinderGeometry args={[0.02, 0.018, 0.045, 8]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.85} roughness={0.25} />
+          </mesh>
+
+          {/* Glowing Energy Core Rail */}
+          <mesh position={[0, 0.062, -0.08]}>
+            <boxGeometry args={[0.02, 0.012, isPistol ? 0.16 : 0.34]} />
+            <meshStandardMaterial
+              color={activeWeapon.color}
+              emissive={activeWeapon.color}
+              emissiveIntensity={1.2}
+            />
+          </mesh>
+
+          {/* Holographic Reflex Sight Frame */}
+          <mesh position={[0, 0.082, 0.02]}>
+            <boxGeometry args={[0.036, 0.032, 0.055]} />
+            <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.25} />
+          </mesh>
+          <mesh position={[0, 0.084, 0.02]}>
+            <boxGeometry args={[0.024, 0.02, 0.004]} />
+            <meshBasicMaterial
+              color={activeWeapon.color}
+              transparent
+              opacity={0.45}
+            />
+          </mesh>
+
+          {/* Ergonomic Pistol Grip */}
+          <mesh position={[0, -0.078, 0.095]} rotation={[0.28, 0, 0]}>
+            <boxGeometry args={[0.044, 0.1, 0.048]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.75} />
+          </mesh>
+
+          {/* Magazine */}
+          {!isPistol && (
+            <mesh position={[0, -0.095, -0.055]} rotation={[-0.18, 0, 0]}>
+              <boxGeometry args={[0.038, 0.13, 0.058]} />
+              <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.35} />
+            </mesh>
+          )}
+
+          {/* Foregrip */}
+          {!isPistol && (
+            <mesh position={[0, -0.05, -0.2]} rotation={[0.08, 0, 0]}>
+              <boxGeometry args={[0.034, 0.075, 0.038]} />
+              <meshStandardMaterial color="#1e293b" roughness={0.6} />
+            </mesh>
+          )}
+
+          {/* Muzzle Exit Anchor + Muzzle Flash Star + Point Light */}
+          <group
+            ref={muzzleTipRef}
+            position={[0, 0.025, isPistol ? -0.34 : -0.5]}
+          >
+            <mesh ref={muzzleMeshRef} visible={false}>
+              <octahedronGeometry args={[0.075, 0]} />
+              <meshBasicMaterial
+                color="#fef08a"
+                transparent
+                opacity={0.92}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+              />
+            </mesh>
+            <pointLight
+              ref={muzzleLightRef}
+              color="#fde047"
+              intensity={0}
+              distance={9}
+              decay={2}
+            />
+          </group>
+        </group>
+      </group>
+
+      {/* World-Space Pooled Bullet / Laser Tracers */}
+      <group name="weapon-tracers">
+        {Array.from({ length: TRACER_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`tracer-${i}`}
+            ref={(el) => {
+              tracerMeshesRef.current[i] = el;
+            }}
+            geometry={tracerGeo}
+            visible={false}
+            frustumCulled={false}
+          >
+            <meshBasicMaterial
+              color="#38bdf8"
+              transparent
+              opacity={0.9}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+            />
+          </mesh>
+        ))}
+      </group>
+
+      {/* World-Space Pooled Impact Sparks (Single InstancedMesh Draw Call) */}
+      <instancedMesh
+        ref={sparkInstancedRef}
+        args={[sparkGeo, sparkMat, SPARK_POOL_SIZE]}
+        frustumCulled={false}
+      />
+
+      {/* World-Space Pooled Impact Glow Flashes */}
+      <group name="weapon-impacts">
+        {Array.from({ length: IMPACT_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`impact-${i}`}
+            ref={(el) => {
+              impactMeshesRef.current[i] = el;
+            }}
+            geometry={impactGeo}
+            visible={false}
+            frustumCulled={false}
+          >
+            <meshBasicMaterial
+              color="#fde047"
+              transparent
+              opacity={0.9}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+            />
+          </mesh>
+        ))}
+      </group>
+    </>
+  );
+};
