@@ -27,6 +27,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     setIsColliderReady,
     matchPhase,
     settings,
+    applyFallDamage,
     playerTransformRef,
     playerStats,
     isDebugCoordsEnabled,
@@ -259,6 +260,9 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     capsuleSegment.current.start.set(nextX, nextFeetY + radius, nextZ);
     capsuleSegment.current.end.set(nextX, nextFeetY + height - radius, nextZ);
 
+    const wasGrounded = t.isGrounded;
+    const preLandingVelY = velocityVec.current.y;
+
     let resolvedGrounded = false;
     let resolvedFeetY = nextFeetY;
 
@@ -282,11 +286,22 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       resolvedGrounded = true;
     }
 
-    // Clamp inside campus perimeter bounds
+    // Apply realistic fall damage if dropping from upper building floors
+    if (!wasGrounded && resolvedGrounded && preLandingVelY < -19.5) {
+      applyFallDamage(-preLandingVelY);
+    }
+
+    // Clamp inside campus perimeter bounds and stop outward momentum
     const clamped = clampToCampusBounds(
       capsuleSegment.current.start.x,
       capsuleSegment.current.start.z
     );
+    if (clamped.x !== capsuleSegment.current.start.x) {
+      velocityVec.current.x = 0;
+    }
+    if (clamped.z !== capsuleSegment.current.start.z) {
+      velocityVec.current.z = 0;
+    }
 
     // Jump Pad launch check
     const frameNow = performance.now();

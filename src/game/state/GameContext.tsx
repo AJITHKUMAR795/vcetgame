@@ -117,6 +117,7 @@ interface GameContextValue {
     weaponId: WeaponId
   ) => { damage: number; isHeadshot: boolean; confirmedLocally: boolean } | null;
   applyOfflineBotDamage: (damage: number, botId: string) => void;
+  applyFallDamage: (impactSpeed: number) => void;
 
   requestPointerLock: () => void;
 
@@ -386,6 +387,7 @@ export const GameProvider: React.FC<{
         ...prev,
         health: event.health,
         maxHealth: event.maxHealth || prev.maxHealth,
+        armor: typeof event.armor === 'number' ? event.armor : prev.armor,
         isAlive: event.health > 0,
       }));
     });
@@ -456,6 +458,7 @@ export const GameProvider: React.FC<{
         ...prev,
         health: event.health,
         maxHealth: event.maxHealth || 100,
+        armor: typeof event.armor === 'number' ? event.armor : 50,
         isAlive: true,
         isReloading: false,
         reloadStartedAt: 0,
@@ -777,12 +780,17 @@ export const GameProvider: React.FC<{
       if (!cur.isAlive || matchPhase !== 'playing') return;
 
       damageFlashRef.current.triggeredAt = performance.now();
-      const nextHp = Math.max(0, cur.health - damage);
+      const armorAbsorb =
+        cur.armor > 0 ? Math.min(cur.armor, Math.floor(damage * 0.3)) : 0;
+      const hpLoss = Math.max(1, damage - armorAbsorb);
+      const nextHp = Math.max(0, cur.health - hpLoss);
+      const nextArmor = Math.max(0, cur.armor - armorAbsorb);
 
       if (nextHp > 0) {
         commitStats((prev) => ({
           ...prev,
           health: nextHp,
+          armor: nextArmor,
         }));
         return;
       }
@@ -795,6 +803,7 @@ export const GameProvider: React.FC<{
       commitStats((prev) => ({
         ...prev,
         health: 0,
+        armor: 0,
         isAlive: false,
         isReloading: false,
         deaths: prev.deaths + 1,
@@ -934,6 +943,55 @@ export const GameProvider: React.FC<{
     return true;
   }, [commitStats, matchPhase, reloadWeapon]);
 
+  const applyFallDamage = useCallback(
+    (impactSpeed: number) => {
+      if (impactSpeed <= 19.5 || matchPhase !== 'playing') return;
+      const cur = playerStatsRef.current;
+      if (!cur.isAlive) return;
+
+      const dmg = Math.min(45, Math.round((impactSpeed - 18.5) * 3.5));
+      if (dmg <= 0) return;
+
+      if (networkStatus === 'connected') {
+        networkManager.sendFallDamage(dmg);
+        return;
+      }
+
+      damageFlashRef.current.triggeredAt = performance.now();
+      const nextHp = Math.max(0, cur.health - dmg);
+      if (nextHp > 0) {
+        commitStats((prev) => ({ ...prev, health: nextHp }));
+        return;
+      }
+
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+      commitStats((prev) => ({
+        ...prev,
+        health: 0,
+        isAlive: false,
+        isReloading: false,
+        deaths: prev.deaths + 1,
+      }));
+      setEliminationInfo({
+        killerName: 'Fall Impact',
+        isHeadshot: false,
+        respawnAt: Date.now() + 3000,
+      });
+
+      if (offlineRespawnTimerRef.current) {
+        clearTimeout(offlineRespawnTimerRef.current);
+      }
+      offlineRespawnTimerRef.current = setTimeout(() => {
+        offlineRespawnTimerRef.current = null;
+        respawnPlayer();
+      }, 3000);
+    },
+    [commitStats, matchPhase, networkStatus] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const respawnPlayer = useCallback(() => {
     if (reloadTimerRef.current) {
       clearTimeout(reloadTimerRef.current);
@@ -1047,6 +1105,7 @@ export const GameProvider: React.FC<{
       offlineInvasionRef,
       hitBot,
       applyOfflineBotDamage,
+      applyFallDamage,
       requestPointerLock,
       playerTransformRef,
       playerStats,
@@ -1092,6 +1151,7 @@ export const GameProvider: React.FC<{
       offlineInvasionRef,
       hitBot,
       applyOfflineBotDamage,
+      applyFallDamage,
       requestPointerLock,
       playerStats,
       remotePlayers,

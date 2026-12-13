@@ -4,6 +4,7 @@ import React, { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import {
+  ARENA_BOUNDS,
   ARENA_COVER_PROPS,
   CoverPropConfig,
   getPerimeterBoundaryWalls,
@@ -149,6 +150,19 @@ const JumpPadProp: React.FC<{ prop: CoverPropConfig }> = ({ prop }) => {
  */
 export const ArenaProps: React.FC = () => {
   const boundaryWalls = useMemo(() => getPerimeterBoundaryWalls(), []);
+  const perimeterVisuals = useMemo(() => {
+    const { minX, maxX, minZ, maxZ } = ARENA_BOUNDS;
+    const wX = maxX - minX;
+    const wZ = maxZ - minZ;
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    return [
+      { id: 'vis-north', pos: [cx, 0, minZ] as [number, number, number], size: [wX, 0.35] as [number, number], rotY: 0 },
+      { id: 'vis-south', pos: [cx, 0, maxZ] as [number, number, number], size: [wX, 0.35] as [number, number], rotY: 0 },
+      { id: 'vis-west', pos: [minX, 0, cz] as [number, number, number], size: [wZ, 0.35] as [number, number], rotY: Math.PI / 2 },
+      { id: 'vis-east', pos: [maxX, 0, cz] as [number, number, number], size: [wZ, 0.35] as [number, number], rotY: Math.PI / 2 },
+    ];
+  }, []);
 
   return (
     <group name="vcet-arena-props">
@@ -166,7 +180,37 @@ export const ArenaProps: React.FC = () => {
         return null;
       })}
 
-      {/* Invisible Perimeter Boundary Walls (Excluded from bullet hitscan; enforced on player capsule) */}
+      {/* Visible Campus Compound Wall & Tactical Energy Perimeter */}
+      <group name="arena-visible-perimeter">
+        {perimeterVisuals.map((seg) => (
+          <group key={seg.id} position={seg.pos} rotation={[0, seg.rotY, 0]}>
+            <mesh position={[0, 0.85, 0]} castShadow receiveShadow>
+              <boxGeometry args={[seg.size[0], 1.7, seg.size[1]]} />
+              <meshStandardMaterial color="#334155" roughness={0.85} metalness={0.15} />
+            </mesh>
+            <mesh position={[0, 2.25, 0]} userData={{ noBulletHit: true }}>
+              <boxGeometry args={[seg.size[0], 1.1, 0.12]} />
+              <meshStandardMaterial
+                color="#0ea5e9"
+                emissive="#0284c7"
+                emissiveIntensity={0.6}
+                transparent
+                opacity={0.28}
+              />
+            </mesh>
+            <mesh position={[0, 2.82, 0]} userData={{ noBulletHit: true }}>
+              <boxGeometry args={[seg.size[0], 0.08, 0.16]} />
+              <meshStandardMaterial
+                color="#38bdf8"
+                emissive="#38bdf8"
+                emissiveIntensity={1.1}
+              />
+            </mesh>
+          </group>
+        ))}
+      </group>
+
+      {/* Tall Invisible Perimeter Containment Walls (Excluded from bullet hitscan; hard-block player capsule) */}
       <group name="arena-perimeter-walls">
         {boundaryWalls.map((wall) => (
           <mesh

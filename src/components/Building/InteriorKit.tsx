@@ -1,0 +1,606 @@
+'use client';
+
+import React from 'react';
+import * as THREE from 'three';
+
+// Shared module-level interior materials for 60fps performance
+export const MAT_FLOOR_GRANITE = new THREE.MeshStandardMaterial({
+  color: '#cbd5e1',
+  roughness: 0.45,
+  metalness: 0.1,
+});
+export const MAT_FLOOR_TILE = new THREE.MeshStandardMaterial({
+  color: '#e2e8f0',
+  roughness: 0.55,
+  metalness: 0.05,
+});
+export const MAT_FLOOR_WOOD = new THREE.MeshStandardMaterial({
+  color: '#92400e',
+  roughness: 0.65,
+  metalness: 0.05,
+});
+export const MAT_INTERIOR_WALL = new THREE.MeshStandardMaterial({
+  color: '#f1f5f9',
+  roughness: 0.75,
+  metalness: 0.05,
+});
+export const MAT_DESK_WOOD = new THREE.MeshStandardMaterial({
+  color: '#78350f',
+  roughness: 0.6,
+  metalness: 0.08,
+});
+export const MAT_METAL_DARK = new THREE.MeshStandardMaterial({
+  color: '#1e293b',
+  roughness: 0.35,
+  metalness: 0.75,
+});
+export const MAT_METAL_STEEL = new THREE.MeshStandardMaterial({
+  color: '#64748b',
+  roughness: 0.3,
+  metalness: 0.8,
+});
+export const MAT_SCREEN_GLOW = new THREE.MeshStandardMaterial({
+  color: '#38bdf8',
+  emissive: '#0284c7',
+  emissiveIntensity: 0.85,
+  roughness: 0.2,
+});
+export const MAT_CEILING_LED = new THREE.MeshStandardMaterial({
+  color: '#f8fafc',
+  emissive: '#e0f2fe',
+  emissiveIntensity: 0.85,
+  roughness: 0.3,
+});
+export const MAT_SOFA_FABRIC = new THREE.MeshStandardMaterial({
+  color: '#1d4ed8',
+  roughness: 0.85,
+});
+export const MAT_BED_SHEET = new THREE.MeshStandardMaterial({
+  color: '#e0f2fe',
+  roughness: 0.85,
+});
+export const MAT_STAIR_TREAD = new THREE.MeshStandardMaterial({
+  color: '#475569',
+  roughness: 0.65,
+  metalness: 0.2,
+});
+export const MAT_CHALKBOARD = new THREE.MeshStandardMaterial({
+  color: '#064e3b',
+  roughness: 0.75,
+});
+
+interface WallWithDoorwayProps {
+  position: [number, number, number];
+  rotationY?: number;
+  length: number;
+  height: number;
+  thickness?: number;
+  doorWidth?: number;
+  doorHeight?: number;
+  doorOffset?: number;
+  material: THREE.Material;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}
+
+/**
+ * Wall segment with a centered (or offset) pass-through doorway opening.
+ */
+export const WallWithDoorway: React.FC<WallWithDoorwayProps> = ({
+  position,
+  rotationY = 0,
+  length,
+  height,
+  thickness = 0.45,
+  doorWidth = 4.4,
+  doorHeight = 3.2,
+  doorOffset = 0,
+  material,
+  castShadow = true,
+  receiveShadow = true,
+}) => {
+  const clampedDoorW = Math.min(doorWidth, length - 0.8);
+  const clampedDoorH = Math.min(doorHeight, height - 0.2);
+
+  if (clampedDoorW <= 0.4) {
+    return (
+      <mesh
+        position={[position[0], position[1] + height / 2, position[2]]}
+        rotation={[0, rotationY, 0]}
+        material={material}
+        castShadow={castShadow}
+        receiveShadow={receiveShadow}
+      >
+        <boxGeometry args={[length, height, thickness]} />
+      </mesh>
+    );
+  }
+
+  const doorMinX = doorOffset - clampedDoorW / 2;
+  const doorMaxX = doorOffset + clampedDoorW / 2;
+  const leftW = Math.max(0, doorMinX - -length / 2);
+  const rightW = Math.max(0, length / 2 - doorMaxX);
+  const lintelH = Math.max(0, height - clampedDoorH);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {leftW > 0.05 && (
+        <mesh
+          position={[-length / 2 + leftW / 2, height / 2, 0]}
+          material={material}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+        >
+          <boxGeometry args={[leftW, height, thickness]} />
+        </mesh>
+      )}
+      {rightW > 0.05 && (
+        <mesh
+          position={[length / 2 - rightW / 2, height / 2, 0]}
+          material={material}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+        >
+          <boxGeometry args={[rightW, height, thickness]} />
+        </mesh>
+      )}
+      {lintelH > 0.05 && (
+        <mesh
+          position={[doorOffset, clampedDoorH + lintelH / 2, 0]}
+          material={material}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+        >
+          <boxGeometry args={[clampedDoorW, lintelH, thickness]} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
+interface FloorSlabProps {
+  width: number;
+  length: number;
+  y: number;
+  thickness?: number;
+  material?: THREE.Material;
+  opening?: { x: number; z: number; w: number; l: number };
+}
+
+/**
+ * Walkable floor slab with an optional rectangular stairwell cutout.
+ */
+export const FloorSlab: React.FC<FloorSlabProps> = ({
+  width,
+  length,
+  y,
+  thickness = 0.24,
+  material = MAT_FLOOR_GRANITE,
+  opening,
+}) => {
+  if (!opening) {
+    return (
+      <mesh position={[0, y, 0]} material={material} receiveShadow castShadow>
+        <boxGeometry args={[width, thickness, length]} />
+      </mesh>
+    );
+  }
+
+  const minX = -width / 2;
+  const maxX = width / 2;
+  const minZ = -length / 2;
+  const maxZ = length / 2;
+
+  const hMinX = Math.max(minX, opening.x - opening.w / 2);
+  const hMaxX = Math.min(maxX, opening.x + opening.w / 2);
+  const hMinZ = Math.max(minZ, opening.z - opening.l / 2);
+  const hMaxZ = Math.min(maxZ, opening.z + opening.l / 2);
+
+  const westW = hMinX - minX;
+  const eastW = maxX - hMaxX;
+  const northL = hMinZ - minZ;
+  const southL = maxZ - hMaxZ;
+  const midW = hMaxX - hMinX;
+
+  return (
+    <group position={[0, y, 0]}>
+      {westW > 0.05 && (
+        <mesh position={[minX + westW / 2, 0, 0]} material={material} receiveShadow>
+          <boxGeometry args={[westW, thickness, length]} />
+        </mesh>
+      )}
+      {eastW > 0.05 && (
+        <mesh position={[hMaxX + eastW / 2, 0, 0]} material={material} receiveShadow>
+          <boxGeometry args={[eastW, thickness, length]} />
+        </mesh>
+      )}
+      {northL > 0.05 && midW > 0.05 && (
+        <mesh
+          position={[(hMinX + hMaxX) / 2, 0, minZ + northL / 2]}
+          material={material}
+          receiveShadow
+        >
+          <boxGeometry args={[midW, thickness, northL]} />
+        </mesh>
+      )}
+      {southL > 0.05 && midW > 0.05 && (
+        <mesh
+          position={[(hMinX + hMaxX) / 2, 0, hMaxZ + southL / 2]}
+          material={material}
+          receiveShadow
+        >
+          <boxGeometry args={[midW, thickness, southL]} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
+interface WalkableStaircaseProps {
+  position: [number, number, number];
+  rotationY?: number;
+  width?: number;
+  totalRise?: number;
+  totalRun?: number;
+  stepCount?: number;
+}
+
+/**
+ * Architectural staircase rising from +Z (bottom) to -Z (top).
+ * Uses a smooth sloped ramp soffit for glitch-free capsule climbing/descending
+ * underneath crisp visual steps and side handrails.
+ */
+export const WalkableStaircase: React.FC<WalkableStaircaseProps> = ({
+  position,
+  rotationY = 0,
+  width = 3.2,
+  totalRise = 3.5,
+  totalRun = 6.2,
+  stepCount = 12,
+}) => {
+  const angle = Math.atan2(totalRise, totalRun);
+  const rampLen = Math.hypot(totalRise, totalRun);
+  const stepRise = totalRise / stepCount;
+  const stepRun = totalRun / stepCount;
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {/* Smooth Walkable Concrete Ramp Core */}
+      <mesh
+        position={[0, totalRise / 2 - 0.14, 0]}
+        rotation={[angle, 0, 0]}
+        material={MAT_STAIR_TREAD}
+        castShadow
+        receiveShadow
+      >
+        <boxGeometry args={[width, 0.24, rampLen + 0.2]} />
+      </mesh>
+
+      {/* Crisp Visual Stair Steps (non-colliding so capsule glides smoothly on ramp) */}
+      {Array.from({ length: stepCount }).map((_, i) => {
+        const sy = (i + 0.5) * stepRise;
+        const sz = totalRun / 2 - (i + 0.5) * stepRun;
+        return (
+          <mesh
+            key={`step-${i}`}
+            position={[0, sy, sz]}
+            material={MAT_FLOOR_GRANITE}
+            userData={{ noCollide: true }}
+            receiveShadow
+          >
+            <boxGeometry args={[width - 0.06, stepRise, stepRun + 0.04]} />
+          </mesh>
+        );
+      })}
+
+      {/* Sloped Side Handrails */}
+      {[-width / 2 + 0.08, width / 2 - 0.08].map((rx, idx) => (
+        <group key={`rail-${idx}`} position={[rx, 0, 0]}>
+          <mesh
+            position={[0, totalRise / 2 + 0.85, 0]}
+            rotation={[angle, 0, 0]}
+            material={MAT_METAL_STEEL}
+          >
+            <boxGeometry args={[0.07, 0.07, rampLen]} />
+          </mesh>
+          <mesh position={[0, 0.45, totalRun / 2 - 0.1]} material={MAT_METAL_STEEL}>
+            <boxGeometry args={[0.07, 0.9, 0.07]} />
+          </mesh>
+          <mesh position={[0, totalRise + 0.45, -totalRun / 2 + 0.1]} material={MAT_METAL_STEEL}>
+            <boxGeometry args={[0.07, 0.9, 0.07]} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+};
+
+export const ClassroomSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    {/* Teacher Desk */}
+    <mesh position={[0, 0.42, -3.2]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+      <boxGeometry args={[2.2, 0.84, 0.9]} />
+    </mesh>
+    {/* Chalkboard */}
+    <mesh position={[0, 1.85, -4.4]} material={MAT_CHALKBOARD}>
+      <boxGeometry args={[4.4, 1.5, 0.08]} />
+    </mesh>
+    {/* Student Desk Rows */}
+    {[-1.1, 0.8, 2.7].map((rz, ri) => (
+      <group key={`row-${ri}`} position={[0, 0, rz]}>
+        {[-1.6, 1.6].map((rx, ci) => (
+          <mesh
+            key={`desk-${ci}`}
+            position={[rx, 0.38, 0]}
+            material={MAT_DESK_WOOD}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[2.2, 0.76, 0.7]} />
+          </mesh>
+        ))}
+      </group>
+    ))}
+    {/* Ceiling LED Panel */}
+    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+      <boxGeometry args={[2.6, 0.06, 1.2]} />
+    </mesh>
+  </group>
+);
+
+export const ComputerLabSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    {[-2.2, 1.6].map((rz, ri) => (
+      <group key={`labrow-${ri}`} position={[0, 0, rz]}>
+        <mesh position={[0, 0.4, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
+          <boxGeometry args={[6.4, 0.8, 1.1]} />
+        </mesh>
+        {[-2.2, -0.75, 0.75, 2.2].map((mx, mi) => (
+          <mesh key={`mon-${mi}`} position={[mx, 1.05, 0]} material={MAT_SCREEN_GLOW}>
+            <boxGeometry args={[0.7, 0.45, 0.08]} />
+          </mesh>
+        ))}
+      </group>
+    ))}
+    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+      <boxGeometry args={[3.4, 0.06, 0.9]} />
+    </mesh>
+  </group>
+);
+
+export const LibraryBaySet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    {[-3.2, 0, 3.2].map((bx, i) => (
+      <mesh key={`shelf-${i}`} position={[bx, 1.15, -2.5]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+        <boxGeometry args={[0.6, 2.3, 4.2]} />
+      </mesh>
+    ))}
+    {[-2.2, 2.2].map((tx, i) => (
+      <mesh key={`rtable-${i}`} position={[tx, 0.4, 2.5]} material={MAT_FLOOR_TILE} castShadow receiveShadow>
+        <boxGeometry args={[2.4, 0.8, 1.2]} />
+      </mesh>
+    ))}
+    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+      <boxGeometry args={[3.2, 0.06, 1.0]} />
+    </mesh>
+  </group>
+);
+
+export const DiningTableSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[0, 0.42, 0]} material={MAT_FLOOR_TILE} castShadow receiveShadow>
+      <boxGeometry args={[2.2, 0.84, 1.2]} />
+    </mesh>
+    {[-0.85, 0.85].map((bz, i) => (
+      <mesh key={`bench-${i}`} position={[0, 0.24, bz]} material={MAT_METAL_STEEL} castShadow>
+        <boxGeometry args={[2.0, 0.48, 0.36]} />
+      </mesh>
+    ))}
+  </group>
+);
+
+export const HostelRoomSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[-1.4, 0.28, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
+      <boxGeometry args={[1.1, 0.56, 2.2]} />
+    </mesh>
+    <mesh position={[-1.4, 0.6, 0]} material={MAT_BED_SHEET}>
+      <boxGeometry args={[1.0, 0.12, 2.05]} />
+    </mesh>
+    <mesh position={[1.3, 0.38, -0.5]} material={MAT_DESK_WOOD} castShadow>
+      <boxGeometry args={[1.1, 0.76, 0.7]} />
+    </mesh>
+  </group>
+);
+
+export const LoungeFurnitureSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    {/* Sofa */}
+    <mesh position={[0, 0.32, -1.6]} material={MAT_SOFA_FABRIC} castShadow receiveShadow>
+      <boxGeometry args={[3.4, 0.64, 1.1]} />
+    </mesh>
+    <mesh position={[0, 0.72, -2.02]} material={MAT_SOFA_FABRIC} castShadow>
+      <boxGeometry args={[3.4, 0.55, 0.28]} />
+    </mesh>
+    {/* Coffee Table */}
+    <mesh position={[0, 0.25, 0]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+      <boxGeometry args={[2.0, 0.5, 1.1]} />
+    </mesh>
+    {/* Ceiling LED */}
+    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+      <boxGeometry args={[2.8, 0.06, 0.8]} />
+    </mesh>
+  </group>
+);
+
+interface EnterableShellProps {
+  width: number;
+  length: number;
+  height: number;
+  walkableHeight?: number;
+  floorCount?: number;
+  floorHeight?: number;
+  wallMaterial: THREE.Material;
+  upperWallMaterial?: THREE.Material;
+  lowerBandHeight?: number;
+  floorMaterial?: THREE.Material;
+  doors?: { north?: boolean; south?: boolean; east?: boolean; west?: boolean };
+  doorWidth?: number;
+  hasStaircase?: boolean;
+  stairPos?: [number, number];
+  stairRotY?: number;
+  children?: React.ReactNode;
+}
+
+/**
+ * Reusable enterable building shell preserving exact exterior bounds & materials
+ * while making ground + upper floors hollow, doorway-accessible, and stair-connected.
+ */
+export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
+  width,
+  length,
+  height,
+  walkableHeight,
+  floorCount = 2,
+  floorHeight = 3.5,
+  wallMaterial,
+  upperWallMaterial,
+  lowerBandHeight,
+  floorMaterial = MAT_FLOOR_GRANITE,
+  doors = { south: true, north: true },
+  doorWidth = 4.6,
+  hasStaircase = true,
+  stairPos,
+  stairRotY = 0,
+  children,
+}) => {
+  const activeWalkH = Math.min(height, walkableHeight ?? floorCount * floorHeight);
+  const solidUpperH = Math.max(0, height - activeWalkH);
+  const wallThickness = 0.45;
+
+  const sx = stairPos ? stairPos[0] : width * 0.28;
+  const sz = stairPos ? stairPos[1] : 0;
+  const stairOpening = hasStaircase
+    ? { x: sx, z: sz, w: 3.8, l: 7.0 }
+    : undefined;
+
+  const getMatForHeight = (midY: number) =>
+    upperWallMaterial && lowerBandHeight !== undefined && midY > lowerBandHeight
+      ? upperWallMaterial
+      : wallMaterial;
+
+  return (
+    <group>
+      {/* Ground Floor Interior Slab */}
+      <FloorSlab width={width - 0.2} length={length - 0.2} y={0.08} thickness={0.16} material={floorMaterial} />
+
+      {/* Outer Perimeter Walls of Walkable Interior Zone */}
+      <WallWithDoorway
+        position={[0, 0, length / 2 - wallThickness / 2]}
+        length={width}
+        height={activeWalkH}
+        thickness={wallThickness}
+        doorWidth={doors.south ? doorWidth : 0}
+        doorHeight={3.2}
+        material={getMatForHeight(activeWalkH / 2)}
+      />
+      <WallWithDoorway
+        position={[0, 0, -(length / 2 - wallThickness / 2)]}
+        length={width}
+        height={activeWalkH}
+        thickness={wallThickness}
+        doorWidth={doors.north ? doorWidth : 0}
+        doorHeight={3.2}
+        material={getMatForHeight(activeWalkH / 2)}
+      />
+      <WallWithDoorway
+        position={[width / 2 - wallThickness / 2, 0, 0]}
+        rotationY={Math.PI / 2}
+        length={length - wallThickness * 2}
+        height={activeWalkH}
+        thickness={wallThickness}
+        doorWidth={doors.east ? doorWidth : 0}
+        doorHeight={3.2}
+        material={getMatForHeight(activeWalkH / 2)}
+      />
+      <WallWithDoorway
+        position={[-(width / 2 - wallThickness / 2), 0, 0]}
+        rotationY={Math.PI / 2}
+        length={length - wallThickness * 2}
+        height={activeWalkH}
+        thickness={wallThickness}
+        doorWidth={doors.west ? doorWidth : 0}
+        doorHeight={3.2}
+        material={getMatForHeight(activeWalkH / 2)}
+      />
+
+      {/* Upper Walkable Floor Slabs & Ceiling */}
+      {Array.from({ length: Math.max(0, floorCount - 1) }).map((_, idx) => {
+        const y = (idx + 1) * floorHeight;
+        return (
+          <React.Fragment key={`upper-floor-${idx}`}>
+            <FloorSlab
+              width={width - 0.4}
+              length={length - 0.4}
+              y={y}
+              thickness={0.22}
+              material={floorMaterial}
+              opening={stairOpening}
+            />
+            {hasStaircase && (
+              <WalkableStaircase
+                position={[sx, y - floorHeight + 0.08, sz]}
+                rotationY={stairRotY}
+                width={3.1}
+                totalRise={floorHeight}
+                totalRun={6.0}
+                stepCount={12}
+              />
+            )}
+          </React.Fragment>
+        );
+      })}
+
+      {/* Top Ceiling Slab (or Solid Upper Facade Block if building > walkableHeight) */}
+      {solidUpperH > 0.25 ? (
+        <mesh
+          position={[0, activeWalkH + solidUpperH / 2, 0]}
+          castShadow
+          receiveShadow
+          material={upperWallMaterial || wallMaterial}
+        >
+          <boxGeometry args={[width, solidUpperH, length]} />
+        </mesh>
+      ) : (
+        <FloorSlab
+          width={width}
+          length={length}
+          y={activeWalkH - 0.12}
+          thickness={0.24}
+          material={MAT_INTERIOR_WALL}
+        />
+      )}
+
+      {/* Interior Furniture & Room Partitions */}
+      {children}
+    </group>
+  );
+};

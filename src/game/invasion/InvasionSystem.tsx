@@ -263,7 +263,12 @@ export const InvasionSystem: React.FC = () => {
     };
   }, [boltCoreGeo, boltCoreMat, boltGlowGeo, boltGlowMat]);
 
-  // Initialize Solo Offline Wave 1 when playing Invasion offline
+  const playerIdRef = useRef(playerStats.id);
+  const playerAliveRef = useRef(playerStats.isAlive);
+  playerIdRef.current = playerStats.id;
+  playerAliveRef.current = playerStats.isAlive;
+
+  // Initialize Solo Offline Wave 1 once when entering Invasion offline
   useEffect(() => {
     if (!isInvasionActive) {
       offlineInvasionRef.current = null;
@@ -280,9 +285,9 @@ export const InvasionSystem: React.FC = () => {
         ARENA_SPAWN_POINTS,
         [
           {
-            id: playerStats.id,
+            id: playerIdRef.current,
             position: [t.position[0], t.feetY, t.position[2]],
-            isAlive: playerStats.isAlive,
+            isAlive: playerAliveRef.current,
           },
         ],
         obstacles
@@ -301,8 +306,6 @@ export const InvasionSystem: React.FC = () => {
     isOffline,
     obstacles,
     offlineInvasionRef,
-    playerStats.id,
-    playerStats.isAlive,
     playerTransformRef,
     setInvasionHud,
   ]);

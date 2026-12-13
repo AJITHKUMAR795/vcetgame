@@ -165,6 +165,7 @@ export interface PlayerDamagedEvent {
   isHeadshot: boolean;
   health: number;
   maxHealth: number;
+  armor?: number;
   timestamp: number;
 }
 
@@ -192,6 +193,7 @@ export interface PlayerRespawnedEvent {
   yaw: number;
   health: number;
   maxHealth: number;
+  armor?: number;
   isAlive: boolean;
 }
 

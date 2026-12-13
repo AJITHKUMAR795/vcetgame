@@ -34,12 +34,15 @@ interface ImpactSlot {
 }
 
 const _upAxis = new THREE.Vector3(0, 1, 0);
+const _zAxis = new THREE.Vector3(0, 0, 1);
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _spreadVec = new THREE.Vector3();
 const _muzzleWorld = new THREE.Vector3();
 const _hitPoint = new THREE.Vector3();
 const _hitNormal = new THREE.Vector3();
+const _aimHitNormal = new THREE.Vector3();
+const _aimQuat = new THREE.Quaternion();
 const _tracerDelta = new THREE.Vector3();
 const _tracerMid = new THREE.Vector3();
 const _sparkQuat = new THREE.Quaternion();
@@ -90,6 +93,9 @@ export const WeaponSystem: React.FC = () => {
   const muzzleTipRef = useRef<THREE.Group | null>(null);
   const muzzleMeshRef = useRef<THREE.Mesh | null>(null);
   const muzzleLightRef = useRef<THREE.PointLight | null>(null);
+  const aimCrossRef = useRef<THREE.Group | null>(null);
+  const aimBar1Ref = useRef<THREE.Mesh | null>(null);
+  const aimBar2Ref = useRef<THREE.Mesh | null>(null);
 
   // World-space VFX pools
   const tracerMeshesRef = useRef<(THREE.Mesh | null)[]>([]);
@@ -159,6 +165,7 @@ export const WeaponSystem: React.FC = () => {
     const tracers = tracerMeshesRef.current;
     const impacts = impactMeshesRef.current;
     const rig = cameraRigRef.current;
+    const aimCross = aimCrossRef.current;
 
     if (instanced) {
       for (let i = 0; i < SPARK_POOL_SIZE; i++) {
@@ -176,6 +183,7 @@ export const WeaponSystem: React.FC = () => {
       tracers.forEach((m) => (m?.material as THREE.Material | undefined)?.dispose());
       impacts.forEach((m) => (m?.material as THREE.Material | undefined)?.dispose());
       disposeObject3DResources(rig);
+      disposeObject3DResources(aimCross);
     };
   }, [tracerGeo, sparkGeo, sparkMat, impactGeo]);
 
@@ -635,6 +643,98 @@ export const WeaponSystem: React.FC = () => {
         (mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
       }
     }
+
+    // 7. Update 3D small "x" laser aim marker on surface/target where gun is pointed
+    const aimGrp = aimCrossRef.current;
+    if (aimGrp) {
+      if (document.pointerLockElement !== gl.domElement || !playerStats.isAlive) {
+        aimGrp.visible = false;
+      } else {
+        camera.getWorldPosition(_rayOrigin);
+        camera.getWorldDirection(_rayDir);
+
+        const worldAimHit = campusColliderRef.current?.raycast(
+          _rayOrigin,
+          _rayDir,
+          0.2,
+          activeWeapon.range
+        );
+        const maxAimDist = worldAimHit ? worldAimHit.distance : activeWeapon.range;
+
+        let aimingHostile = false;
+        let aimDist = worldAimHit ? worldAimHit.distance : -1;
+
+        if (remoteHitboxMeshesRef.current.size > 0) {
+          _hitboxScratch.length = 0;
+          for (const hb of remoteHitboxMeshesRef.current) {
+            hb.updateWorldMatrix(true, false);
+            _hitboxScratch.push(hb);
+          }
+          _playerRaycaster.set(_rayOrigin, _rayDir);
+          _playerRaycaster.near = 0.2;
+          _playerRaycaster.far = maxAimDist;
+          _rayHitsScratch.length = 0;
+          _playerRaycaster.intersectObjects(_hitboxScratch, false, _rayHitsScratch);
+
+          for (let i = 0; i < _rayHitsScratch.length; i++) {
+            const h = _rayHitsScratch[i];
+            if (h.distance >= maxAimDist) continue;
+            const botId = h.object.userData?.targetBotId as string | undefined;
+            const targetId = h.object.userData?.targetPlayerId as string | undefined;
+            if (botId) {
+              aimingHostile = true;
+              aimDist = h.distance;
+              _hitPoint.copy(h.point);
+              _aimHitNormal.copy(_rayDir).negate();
+              break;
+            }
+            if (targetId) {
+              const targetPl = networkManager.getRemotePlayerById(targetId);
+              if (
+                matchSnapshot.gameMode === 'invasion' ||
+                (matchSnapshot.gameMode === 'tdm' && targetPl && targetPl.team === selfTeam)
+              ) {
+                continue;
+              }
+              aimingHostile = true;
+              aimDist = h.distance;
+              _hitPoint.copy(h.point);
+              _aimHitNormal.copy(_rayDir).negate();
+              break;
+            }
+          }
+        }
+
+        if (!aimingHostile && worldAimHit) {
+          _hitPoint.copy(worldAimHit.point);
+          if (worldAimHit.face?.normal) {
+            _aimHitNormal.copy(worldAimHit.face.normal).normalize();
+            if (_aimHitNormal.dot(_rayDir) > 0) _aimHitNormal.negate();
+          } else {
+            _aimHitNormal.copy(_rayDir).negate();
+          }
+        }
+
+        if (aimDist > 0) {
+          aimGrp.visible = true;
+          aimGrp.position.copy(_hitPoint).addScaledVector(_aimHitNormal, 0.03);
+          _aimQuat.setFromUnitVectors(_zAxis, _aimHitNormal);
+          aimGrp.quaternion.copy(_aimQuat);
+          const s = Math.max(0.45, Math.min(2.4, aimDist * 0.055));
+          aimGrp.scale.setScalar(s);
+
+          const aimHex = aimingHostile ? '#ef4444' : '#22d3ee';
+          if (aimBar1Ref.current) {
+            (aimBar1Ref.current.material as THREE.MeshBasicMaterial).color.set(aimHex);
+          }
+          if (aimBar2Ref.current) {
+            (aimBar2Ref.current.material as THREE.MeshBasicMaterial).color.set(aimHex);
+          }
+        } else {
+          aimGrp.visible = false;
+        }
+      }
+    }
   });
 
   const isPistol = playerStats.activeWeaponId === 'pistol';
@@ -819,6 +919,17 @@ export const WeaponSystem: React.FC = () => {
             />
           </mesh>
         ))}
+      </group>
+      {/* World-Space Small "x" Laser Aim Marker */}
+      <group ref={aimCrossRef} visible={false} userData={{ noCollide: true }}>
+        <mesh ref={aimBar1Ref} rotation={[0, 0, Math.PI / 4]}>
+          <boxGeometry args={[0.13, 0.018, 0.012]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.92} depthWrite={false} />
+        </mesh>
+        <mesh ref={aimBar2Ref} rotation={[0, 0, -Math.PI / 4]}>
+          <boxGeometry args={[0.13, 0.018, 0.012]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.92} depthWrite={false} />
+        </mesh>
       </group>
     </>
   );

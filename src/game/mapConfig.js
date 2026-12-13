@@ -97,11 +97,11 @@ export const ARENA_SPAWN_POINTS = [
  * Used to generate invisible boundary walls around the campus.
  */
 export const ARENA_BOUNDS = {
-  minX: -195,
-  maxX: 140,
-  minZ: -195,
-  maxZ: 112,
-  wallHeight: 28,
+  minX: -186,
+  maxX: 134,
+  minZ: -192,
+  maxZ: 100,
+  wallHeight: 80,
   wallThickness: 2,
 };
 

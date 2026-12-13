@@ -99,7 +99,9 @@ const DynamicCrosshair: React.FC<{ isReloading: boolean }> = ({ isReloading }) =
   return (
     <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
       <div className="relative w-16 h-16">
-        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+        {/* Small Center "x" Aim Point */}
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-[1.5px] bg-cyan-300 rotate-45 rounded-full shadow-[0_0_5px_#22d3ee]" />
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-[1.5px] bg-cyan-300 -rotate-45 rounded-full shadow-[0_0_5px_#22d3ee]" />
 
         <span
           ref={topRef}

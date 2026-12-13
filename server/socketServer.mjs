@@ -331,6 +331,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
 
       const spawn = pickFarthestSpawn(activeRoom, victim);
       victim.health = MAX_HEALTH;
+      victim.armor = 50;
       victim.isAlive = true;
       victim.position = [...spawn.position];
       victim.yaw = spawn.yaw;
@@ -343,6 +344,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
         yaw: victim.yaw,
         health: victim.health,
         maxHealth: victim.maxHealth,
+        armor: victim.armor,
         isAlive: true,
       });
     }, RESPAWN_DELAY_MS);
@@ -371,6 +373,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
       const spawn = ARENA_SPAWNS[idx % ARENA_SPAWNS.length];
       idx++;
       player.health = MAX_HEALTH;
+      player.armor = 50;
       player.isAlive = true;
       player.kills = 0;
       player.deaths = 0;
@@ -471,6 +474,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
         pitch: typeof payload.pitch === 'number' ? payload.pitch : 0,
         health: MAX_HEALTH,
         maxHealth: MAX_HEALTH,
+        armor: 50,
         kills: 0,
         deaths: 0,
         score: 0,
@@ -696,6 +700,36 @@ export function attachMultiplayerServer(httpServer, options = {}) {
       }
     });
 
+    socket.on('player:fall', (payload = {}) => {
+      if (!currentRoomId) return;
+      const room = rooms.get(currentRoomId);
+      const target = room?.players.get(socket.id);
+      if (!room || !target || room.phase !== 'playing' || !target.isAlive) return;
+
+      const dmg = Math.max(0, Math.min(60, Math.round(Number(payload.damage) || 0)));
+      if (dmg <= 0) return;
+
+      target.health = Math.max(0, target.health - dmg);
+      io.to(target.id).emit('player:damaged', {
+        attackerId: 'environment',
+        attackerName: 'Fall Impact',
+        damage: dmg,
+        isHeadshot: false,
+        health: target.health,
+        maxHealth: target.maxHealth,
+        armor: target.armor,
+        timestamp: Date.now(),
+      });
+
+      if (target.health <= 0) {
+        scheduleRespawn(room, target, false, {
+          id: 'environment',
+          name: 'Fall Impact',
+          team: 'omega',
+        });
+      }
+    });
+
     socket.on('ping:check', (clientTime, ack) => {
       if (typeof ack === 'function') {
         ack(clientTime);
@@ -750,14 +784,22 @@ export function attachMultiplayerServer(httpServer, options = {}) {
           const target = room.players.get(hit.playerId);
           if (!target || !target.isAlive) continue;
 
-          target.health = Math.max(0, target.health - hit.damage);
+          const curArmor = typeof target.armor === 'number' ? target.armor : 50;
+          const armorAbsorb =
+            curArmor > 0 ? Math.min(curArmor, Math.floor(hit.damage * 0.3)) : 0;
+          const hpLoss = Math.max(1, hit.damage - armorAbsorb);
+
+          target.armor = Math.max(0, curArmor - armorAbsorb);
+          target.health = Math.max(0, target.health - hpLoss);
+
           io.to(target.id).emit('player:damaged', {
             attackerId: hit.botId,
             attackerName: 'Hostile Drone',
-            damage: hit.damage,
+            damage: hpLoss,
             isHeadshot: false,
             health: target.health,
             maxHealth: target.maxHealth,
+            armor: target.armor,
             timestamp: serverTime,
           });
 

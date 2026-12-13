@@ -403,6 +403,12 @@ export class NetworkManager {
     }
   }
 
+  sendFallDamage(damage: number): void {
+    if (this.socket && this.socket.connected) {
+      this.socket.emit('player:fall', { damage });
+    }
+  }
+
   onPlayersUpdate(listener: PlayersListener): () => void {
     this.playersListeners.add(listener);
     listener(this.getRemotePlayers());
