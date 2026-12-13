@@ -18,6 +18,15 @@ export type TeamId = 'alpha' | 'omega' | 'ffa';
 
 export type PreferredTeamOption = 'auto' | 'alpha' | 'omega';
 
+export type GraphicsQuality = 'high' | 'low';
+
+export interface GameSettings {
+  mouseSensitivity: number; // Multiplier (e.g. 0.3 to 2.5, default 1.0)
+  masterVolume: number;     // 0.0 to 1.0
+  fov: number;              // Degrees (60 to 105)
+  graphicsQuality: GraphicsQuality;
+}
+
 export interface WeaponConfig {
   id: WeaponId;
   name: string;

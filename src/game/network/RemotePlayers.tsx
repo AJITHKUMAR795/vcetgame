@@ -6,6 +6,7 @@ import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { useGame } from '../state/GameContext';
 import { networkManager } from './NetworkManager';
+import { soundEngine } from '../audio/SoundEngine';
 import { KillFeedEntry, RemotePlayerState, ShootEvent } from '../types';
 import { WEAPONS } from '../weapons/weaponsConfig';
 
@@ -65,6 +66,16 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
     return () => {
       if (bodyMesh) unregisterRemoteHitbox(bodyMesh);
       if (headMesh) unregisterRemoteHitbox(headMesh);
+      rootRef.current?.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose());
+          } else {
+            obj.material?.dispose();
+          }
+        }
+      });
     };
   }, [player.id, registerRemoteHitbox, unregisterRemoteHitbox]);
 
@@ -253,7 +264,7 @@ interface ElimEffectSlot {
 }
 
 export const RemotePlayers: React.FC = () => {
-  const { remotePlayers } = useGame();
+  const { remotePlayers, playerTransformRef } = useGame();
 
   const tracerMeshesRef = useRef<(THREE.Mesh | null)[]>([]);
   const tracerSlotsRef = useRef<RemoteTracerSlot[]>(
@@ -281,14 +292,36 @@ export const RemotePlayers: React.FC = () => {
   );
 
   useEffect(() => {
+    const tracers = tracerMeshesRef.current;
+    const elims = elimMeshesRef.current;
     return () => {
       tracerGeo.dispose();
+      tracers.forEach((m) => (m?.material as THREE.Material | undefined)?.dispose());
+      elims.forEach((grp) => {
+        grp?.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry?.dispose();
+            (obj.material as THREE.Material | undefined)?.dispose();
+          }
+        });
+      });
     };
   }, [tracerGeo]);
 
-  // Spawn visual tracer when a remote peer fires
+  // Spawn visual tracer & spatial audio when a remote peer fires
   useEffect(() => {
     const unsubShoot = networkManager.onShootEvent((event: ShootEvent) => {
+      const myPos = playerTransformRef.current.position;
+      const distToShot = Math.hypot(
+        event.origin[0] - myPos[0],
+        event.origin[1] - myPos[1],
+        event.origin[2] - myPos[2]
+      );
+      if (distToShot < 75) {
+        const attenuation = Math.max(0.08, 1 - distToShot / 75) * 0.7;
+        soundEngine.playGunshot(event.weaponId, attenuation);
+      }
+
       const idx = tracerCursorRef.current;
       tracerCursorRef.current = (idx + 1) % REMOTE_TRACER_POOL;
       const mesh = tracerMeshesRef.current[idx];
@@ -349,7 +382,7 @@ export const RemotePlayers: React.FC = () => {
       unsubShoot();
       unsubKill();
     };
-  }, []);
+  }, [playerTransformRef]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);

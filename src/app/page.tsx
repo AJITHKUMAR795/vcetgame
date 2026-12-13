@@ -53,7 +53,7 @@ export default function Home() {
 }
 
 function CampusExperience() {
-  const { mode } = useGame();
+  const { mode, settings } = useGame();
   const prevModeRef = useRef(mode);
 
   // Finalized campus data
@@ -253,6 +253,7 @@ function CampusExperience() {
       {/* 3D Canvas Viewport */}
       <CampusCanvas
         mode={mode}
+        graphicsQuality={settings.graphicsQuality}
         buildings={buildings}
         selectedBuildingId={selectedBuildingId}
         hoveredBuildingId={hoveredBuildingId}

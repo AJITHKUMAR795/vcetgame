@@ -15,6 +15,7 @@ import {
   DebugCoordsSnapshot,
   FloatingDamageNumber,
   GameModeType,
+  GameSettings,
   KillFeedEntry,
   MatchPhase,
   MatchSnapshot,
@@ -31,6 +32,7 @@ import { CAMPUS_SPAWN_POINTS, PLAYER_PHYSICS } from '../player/physics';
 import { CampusCollider } from '../player/CampusCollider';
 import { WEAPONS } from '../weapons/weaponsConfig';
 import { ConnectLobbyOptions, networkManager } from '../network/NetworkManager';
+import { soundEngine } from '../audio/SoundEngine';
 
 export interface EliminationInfo {
   killerName: string;
@@ -102,6 +104,10 @@ interface GameContextValue {
   toggleDebugCoords: () => void;
   logCurrentCoords: () => void;
 
+  settings: GameSettings;
+  updateSettings: (patch: Partial<GameSettings>) => void;
+  resetSettings: () => void;
+
   switchWeapon: (weaponId: WeaponId) => void;
   reloadWeapon: () => void;
   fireWeapon: () => boolean;
@@ -113,6 +119,14 @@ const GameContext = createContext<GameContextValue | null>(null);
 const INITIAL_SPAWN = CAMPUS_SPAWN_POINTS[0];
 const MATCH_DURATION_MS = 5 * 60 * 1000;
 const MATCH_SCORE_LIMIT = 25;
+const SETTINGS_STORAGE_KEY = 'vcet-arena-settings';
+
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  mouseSensitivity: 1.0,
+  masterVolume: 0.7,
+  fov: 75,
+  graphicsQuality: 'high',
+};
 
 function createInitialStats(name = 'VCET Cadet'): PlayerStats {
   return {
@@ -212,6 +226,37 @@ export const GameProvider: React.FC<{
   const [eliminationInfo, setEliminationInfo] = useState<EliminationInfo | null>(
     null
   );
+  const [settings, setSettings] = useState<GameSettings>(DEFAULT_GAME_SETTINGS);
+
+  // Hydrate persisted settings from localStorage
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GameSettings>;
+        setSettings((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    soundEngine.setMasterVolume(settings.masterVolume);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings]);
+
+  const updateSettings = useCallback((patch: Partial<GameSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetSettings = useCallback(() => {
+    setSettings(DEFAULT_GAME_SETTINGS);
+  }, []);
 
   const [isDebugCoordsEnabled, setIsDebugCoordsEnabled] = useState<boolean>(false);
   const [debugCoords, setDebugCoords] = useState<DebugCoordsSnapshot>({
@@ -298,6 +343,7 @@ export const GameProvider: React.FC<{
     const unsubHitConfirmed = networkManager.onHitConfirmed((event) => {
       hitmarkerRef.current.isHeadshot = event.isHeadshot;
       hitmarkerRef.current.triggeredAt = performance.now();
+      soundEngine.playHitmarker(event.isHeadshot);
     });
 
     const unsubDamaged = networkManager.onPlayerDamaged((event) => {
@@ -325,6 +371,7 @@ export const GameProvider: React.FC<{
 
       const selfId = networkManager.getLocalPlayerId();
       if (entry.killerId === selfId) {
+        soundEngine.playEliminationChime();
         commitStats((prev) => ({
           ...prev,
           kills: entry.killerStats.kills,
@@ -627,6 +674,7 @@ export const GameProvider: React.FC<{
 
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
     const startedAt = performance.now();
+    soundEngine.playReloadClick('start');
 
     commitStats((cur) => ({
       ...cur,
@@ -636,6 +684,7 @@ export const GameProvider: React.FC<{
     }));
 
     reloadTimerRef.current = setTimeout(() => {
+      soundEngine.playReloadClick('finish');
       commitStats((latest) => {
         const wId = latest.activeWeaponId;
         const w = WEAPONS[wId];
@@ -809,6 +858,9 @@ export const GameProvider: React.FC<{
       setDebugCoords,
       toggleDebugCoords,
       logCurrentCoords,
+      settings,
+      updateSettings,
+      resetSettings,
       switchWeapon,
       reloadWeapon,
       fireWeapon,
@@ -844,6 +896,9 @@ export const GameProvider: React.FC<{
       debugCoords,
       toggleDebugCoords,
       logCurrentCoords,
+      settings,
+      updateSettings,
+      resetSettings,
       switchWeapon,
       reloadWeapon,
       fireWeapon,

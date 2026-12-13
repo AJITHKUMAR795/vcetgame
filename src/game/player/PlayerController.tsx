@@ -8,6 +8,7 @@ import { clampToCampusBounds, PLAYER_PHYSICS } from './physics';
 import { CampusCollider } from './CampusCollider';
 import { ARENA_COVER_PROPS } from '../mapConfig';
 import { networkManager } from '../network/NetworkManager';
+import { soundEngine } from '../audio/SoundEngine';
 
 const JUMP_PADS = ARENA_COVER_PROPS.filter((p) => p.type === 'jump-pad');
 
@@ -25,6 +26,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     crosshairSpreadRef,
     setIsColliderReady,
     matchPhase,
+    settings,
     playerTransformRef,
     playerStats,
     isDebugCoordsEnabled,
@@ -42,8 +44,11 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
   const coyoteTimerRef = useRef<number>(0);
   const jumpBufferRef = useRef<number>(0);
   const lastJumpPadAtRef = useRef<number>(0);
+  const stepDistAccumRef = useRef<number>(0);
   const lastNetSyncRef = useRef<number>(0);
   const lastDebugUiSyncRef = useRef<number>(0);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   // Build static campus + arena props BVH whenever Game Mode mounts
   useEffect(() => {
@@ -116,13 +121,12 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement !== gl.domElement) return;
       const t = playerTransformRef.current;
-      t.yaw -= e.movementX * PLAYER_PHYSICS.mouseSensitivity;
+      const sens =
+        PLAYER_PHYSICS.mouseSensitivity * settingsRef.current.mouseSensitivity;
+      t.yaw -= e.movementX * sens;
       t.pitch = Math.max(
         -PLAYER_PHYSICS.maxPitch,
-        Math.min(
-          PLAYER_PHYSICS.maxPitch,
-          t.pitch - e.movementY * PLAYER_PHYSICS.mouseSensitivity
-        )
+        Math.min(PLAYER_PHYSICS.maxPitch, t.pitch - e.movementY * sens)
       );
     };
 
@@ -301,9 +305,25 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
           resolvedGrounded = false;
           coyoteTimerRef.current = 0;
           lastJumpPadAtRef.current = frameNow;
+          soundEngine.playJumpPad();
           break;
         }
       }
+    }
+
+    // Footstep audio synced to ground stride distance
+    const actualDx = clamped.x - t.position[0];
+    const actualDz = clamped.z - t.position[2];
+    const stepMoved = Math.hypot(actualDx, actualDz);
+    if (resolvedGrounded && stepMoved > 0.005) {
+      stepDistAccumRef.current += stepMoved;
+      const stride = t.isSprinting ? 2.8 : 2.1;
+      if (stepDistAccumRef.current >= stride) {
+        stepDistAccumRef.current = 0;
+        soundEngine.playFootstep(t.isSprinting);
+      }
+    } else if (!resolvedGrounded) {
+      stepDistAccumRef.current = 0;
     }
 
     t.position[0] = clamped.x;
@@ -317,9 +337,10 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
 
     camera.position.set(t.position[0], t.position[1], t.position[2]);
 
-    // Subtle sprint FOV kick
+    // Subtle sprint FOV kick based on user FOV setting
     const perspectiveCam = camera as THREE.PerspectiveCamera;
-    const targetFov = t.isSprinting ? 77 : 72;
+    const baseFov = settingsRef.current.fov;
+    const targetFov = t.isSprinting ? Math.min(115, baseFov + 5) : baseFov;
     if (Math.abs(perspectiveCam.fov - targetFov) > 0.05) {
       perspectiveCam.fov = THREE.MathUtils.lerp(
         perspectiveCam.fov,

@@ -6,6 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useGame } from '../state/GameContext';
 import { WEAPONS } from './weaponsConfig';
 import { networkManager } from '../network/NetworkManager';
+import { soundEngine } from '../audio/SoundEngine';
 import { HitZone } from '../types';
 
 const TRACER_POOL_SIZE = 16;
@@ -48,8 +49,25 @@ const _sparkVelDir = new THREE.Vector3();
 const _tangent1 = new THREE.Vector3();
 const _tangent2 = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
+const _playerHitPoint = new THREE.Vector3();
 const _playerRaycaster = new THREE.Raycaster();
+const _hitboxScratch: THREE.Mesh[] = [];
+const _rayHitsScratch: THREE.Intersection[] = [];
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+
+function disposeObject3DResources(root: THREE.Object3D | null): void {
+  if (!root) return;
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry?.dispose();
+      if (Array.isArray(obj.material)) {
+        obj.material.forEach((m) => m.dispose());
+      } else {
+        obj.material?.dispose();
+      }
+    }
+  });
+}
 
 export const WeaponSystem: React.FC = () => {
   const { camera, gl, scene } = useThree();
@@ -136,11 +154,16 @@ export const WeaponSystem: React.FC = () => {
   const impactGeo = useMemo(() => new THREE.SphereGeometry(0.14, 10, 10), []);
 
   useEffect(() => {
-    if (sparkInstancedRef.current) {
+    const instanced = sparkInstancedRef.current;
+    const tracers = tracerMeshesRef.current;
+    const impacts = impactMeshesRef.current;
+    const rig = cameraRigRef.current;
+
+    if (instanced) {
       for (let i = 0; i < SPARK_POOL_SIZE; i++) {
-        sparkInstancedRef.current.setMatrixAt(i, _zeroMatrix);
+        instanced.setMatrixAt(i, _zeroMatrix);
       }
-      sparkInstancedRef.current.instanceMatrix.needsUpdate = true;
+      instanced.instanceMatrix.needsUpdate = true;
     }
 
     return () => {
@@ -148,6 +171,10 @@ export const WeaponSystem: React.FC = () => {
       sparkGeo.dispose();
       sparkMat.dispose();
       impactGeo.dispose();
+      instanced?.dispose();
+      tracers.forEach((m) => (m?.material as THREE.Material | undefined)?.dispose());
+      impacts.forEach((m) => (m?.material as THREE.Material | undefined)?.dispose());
+      disposeObject3DResources(rig);
     };
   }, [tracerGeo, sparkGeo, sparkMat, impactGeo]);
 
@@ -283,6 +310,7 @@ export const WeaponSystem: React.FC = () => {
     if (!didFire) return;
 
     const weapon = WEAPONS[playerStats.activeWeaponId];
+    soundEngine.playGunshot(playerStats.activeWeaponId);
 
     // Recoil kickback & muzzle flash
     recoilZRef.current = weapon.recoilKick;
@@ -321,30 +349,27 @@ export const WeaponSystem: React.FC = () => {
     );
     const maxPlayerDist = worldHit ? worldHit.distance : weapon.range;
 
-    // Test against remote player head & body hitboxes before wall distance
-    let closestPlayerHit: {
-      targetId: string;
-      hitZone: HitZone;
-      point: THREE.Vector3;
-      distance: number;
-    } | null = null;
+    // Test against remote player head & body hitboxes before wall distance (zero allocations)
+    let hitTargetId: string | null = null;
+    let hitZone: HitZone = 'body';
 
     if (remoteHitboxMeshesRef.current.size > 0) {
-      const hitboxes = Array.from(remoteHitboxMeshesRef.current);
-      for (let i = 0; i < hitboxes.length; i++) {
-        hitboxes[i].updateWorldMatrix(true, false);
+      _hitboxScratch.length = 0;
+      for (const hb of remoteHitboxMeshesRef.current) {
+        hb.updateWorldMatrix(true, false);
+        _hitboxScratch.push(hb);
       }
       _playerRaycaster.set(_rayOrigin, _rayDir);
       _playerRaycaster.near = 0.2;
       _playerRaycaster.far = maxPlayerDist;
 
-      const hits = _playerRaycaster.intersectObjects(hitboxes, false);
-      for (let i = 0; i < hits.length; i++) {
-        const hitItem = hits[i];
+      _rayHitsScratch.length = 0;
+      _playerRaycaster.intersectObjects(_hitboxScratch, false, _rayHitsScratch);
+      for (let i = 0; i < _rayHitsScratch.length; i++) {
+        const hitItem = _rayHitsScratch[i];
         const targetId = hitItem.object.userData?.targetPlayerId as string | undefined;
         if (!targetId || hitItem.distance >= maxPlayerDist) continue;
 
-        // Respect friendly-fire protection in TDM mode
         const targetPlayer = networkManager.getRemotePlayerById(targetId);
         if (
           matchSnapshot.gameMode === 'tdm' &&
@@ -354,25 +379,20 @@ export const WeaponSystem: React.FC = () => {
           continue;
         }
 
-        const hitZone =
-          (hitItem.object.userData?.hitZone as HitZone | undefined) || 'body';
-        closestPlayerHit = {
-          targetId,
-          hitZone,
-          point: hitItem.point.clone(),
-          distance: hitItem.distance,
-        };
+        hitTargetId = targetId;
+        hitZone = (hitItem.object.userData?.hitZone as HitZone | undefined) || 'body';
+        _playerHitPoint.copy(hitItem.point);
         break;
       }
     }
 
-    if (closestPlayerHit) {
-      _hitPoint.copy(closestPlayerHit.point);
+    if (hitTargetId) {
+      _hitPoint.copy(_playerHitPoint);
       _hitNormal.copy(_rayDir).negate();
       spawnImpactSparks(_hitPoint, _hitNormal);
       networkManager.sendHitEvent({
-        targetId: closestPlayerHit.targetId,
-        hitZone: closestPlayerHit.hitZone,
+        targetId: hitTargetId,
+        hitZone,
         hitPoint: [_hitPoint.x, _hitPoint.y, _hitPoint.z],
         weaponId: playerStats.activeWeaponId,
       });
@@ -396,10 +416,8 @@ export const WeaponSystem: React.FC = () => {
     if (muzzleTipRef.current) {
       muzzleTipRef.current.getWorldPosition(_muzzleWorld);
     } else {
-      _muzzleWorld
-        .copy(_rayOrigin)
-        .addScaledVector(_rayDir, 0.7)
-        .add(new THREE.Vector3(0, -0.1, 0));
+      _muzzleWorld.copy(_rayOrigin).addScaledVector(_rayDir, 0.7);
+      _muzzleWorld.y -= 0.1;
     }
 
     spawnTracer(_muzzleWorld, _hitPoint, weapon.color);

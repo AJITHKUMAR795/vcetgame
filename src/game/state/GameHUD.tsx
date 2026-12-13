@@ -16,12 +16,14 @@ import {
   Crosshair,
   LogOut,
   Clock,
+  Sliders,
 } from 'lucide-react';
 import { useGame } from './GameContext';
 import { ModeToggle } from './ModeToggle';
 import { LobbyOverlay } from './LobbyOverlay';
 import { ScoreboardOverlay } from './ScoreboardOverlay';
 import { MatchEndOverlay } from './MatchEndOverlay';
+import { SettingsPanel } from './SettingsPanel';
 import { WEAPON_LIST, WEAPONS } from '../weapons/weaponsConfig';
 import { SolarState } from '@/utils/solarTime';
 
@@ -207,6 +209,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [reloadRemainingSec, setReloadRemainingSec] = useState(0);
   const [respawnCountdown, setRespawnCountdown] = useState(0);
   const [matchTimeRemainingMs, setMatchTimeRemainingMs] = useState(5 * 60 * 1000);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const activeWeapon = WEAPONS[playerStats.activeWeaponId];
   const magCount = playerStats.magAmmo[playerStats.activeWeaponId];
@@ -583,7 +586,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Center Dynamic Crosshair (when pointer locked) OR Pause Menu */}
+      {/* Center Dynamic Crosshair (when pointer locked) OR Pause / Settings Menu */}
       {isPointerLocked ? (
         playerStats.isAlive && !isScoreboardOpen && (
           <DynamicCrosshair isReloading={playerStats.isReloading} />
@@ -591,86 +594,102 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       ) : (
         !isScoreboardOpen && (
           <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[2px]">
-            <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-950/92 border border-slate-700/80 backdrop-blur-xl p-6 text-center shadow-2xl">
-              <div className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-1">
-                {hasEnteredArena ? 'Paused • ESC to Unlock' : 'Match Active'}
-              </div>
-              <h2 className="text-xl font-extrabold text-white mb-2">
-                {hasEnteredArena ? 'Game Paused' : 'Click to Lock Aim'}
-              </h2>
-              <p className="text-xs text-slate-300 leading-relaxed mb-4">
-                Hold <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd> anytime to view the live scoreboard.
-              </p>
+            {isSettingsOpen ? (
+              <SettingsPanel onClose={() => setIsSettingsOpen(false)} />
+            ) : (
+              <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-950/92 border border-slate-700/80 backdrop-blur-xl p-6 text-center shadow-2xl">
+                <div className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-1">
+                  {hasEnteredArena ? 'Paused • ESC to Unlock' : 'Match Active'}
+                </div>
+                <h2 className="text-xl font-extrabold text-white mb-2">
+                  {hasEnteredArena ? 'Game Paused' : 'Click to Lock Aim'}
+                </h2>
+                <p className="text-xs text-slate-300 leading-relaxed mb-4">
+                  Hold <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd> anytime to view the live scoreboard.
+                </p>
 
-              <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mb-5">
-                <div>
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">WASD</kbd>{' '}
-                  Move
+                <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mb-5">
+                  <div>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">WASD</kbd>{' '}
+                    Move
+                  </div>
+                  <div>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB</kbd>{' '}
+                    Shoot (Hold Auto)
+                  </div>
+                  <div>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Shift</kbd>{' '}
+                    Sprint
+                  </div>
+                  <div>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Space</kbd>{' '}
+                    Jump
+                  </div>
+                  <div>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd>{' '}
+                    Scoreboard
+                  </div>
+                  <div>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">P</kbd>{' '}
+                    Debug Coords
+                  </div>
                 </div>
-                <div>
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB</kbd>{' '}
-                  Shoot (Hold Auto)
-                </div>
-                <div>
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Shift</kbd>{' '}
-                  Sprint
-                </div>
-                <div>
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Space</kbd>{' '}
-                  Jump
-                </div>
-                <div>
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd>{' '}
-                  Scoreboard
-                </div>
-                <div>
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">P</kbd>{' '}
-                  Debug Coords
-                </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={requestPointerLock}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black tracking-wide shadow-lg shadow-emerald-500/25 transition"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>{hasEnteredArena ? 'Resume' : 'Click to Play'}</span>
-                </button>
-
-                {hasEnteredArena && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      respawnPlayer();
+                      setIsSettingsOpen(false);
                       requestPointerLock();
                     }}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black tracking-wide shadow-lg shadow-emerald-500/25 transition"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>{hasEnteredArena ? 'Resume' : 'Click to Play'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
                     className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Respawn</span>
+                    <Sliders className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Settings</span>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  onClick={leaveToLobby}
-                  className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Lobby</span>
-                </button>
+                  {hasEnteredArena && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        respawnPlayer();
+                        requestPointerLock();
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Respawn</span>
+                    </button>
+                  )}
 
-                <button
-                  type="button"
-                  onClick={() => setMode('explorer')}
-                  className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
-                >
-                  Explore
-                </button>
+                  <button
+                    type="button"
+                    onClick={leaveToLobby}
+                    className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Lobby</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMode('explorer')}
+                    className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition"
+                  >
+                    Explore
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )
       )}

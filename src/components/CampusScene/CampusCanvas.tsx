@@ -1,8 +1,8 @@
 'use client';
 
-import React, { Suspense, useRef } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { CampusLighting } from '@/components/Lighting/CampusLighting';
 import { GroundAndRoads } from './GroundAndRoads';
 import { VegetationAndProps } from './VegetationAndProps';
@@ -12,12 +12,28 @@ import { RouteRenderer } from '@/components/Navigation/RouteRenderer';
 import { CameraController } from '@/components/CameraControls/CameraController';
 import { GameScene } from '@/game/GameScene';
 import { ArenaProps } from '@/game/arena/ArenaProps';
-import { AppMode } from '@/game/types';
+import { AppMode, GraphicsQuality } from '@/game/types';
 import { Building, NavigationRoute, RoadSegment, TreeItem } from '@/types/campus';
 import { SolarState } from '@/utils/solarTime';
 
+const GraphicsSync: React.FC<{ isHighGraphics: boolean }> = ({
+  isHighGraphics,
+}) => {
+  const { gl } = useThree();
+
+  useEffect(() => {
+    gl.shadowMap.enabled = isHighGraphics;
+    gl.shadowMap.needsUpdate = true;
+    const maxDpr = isHighGraphics ? 2 : 1;
+    gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+  }, [gl, isHighGraphics]);
+
+  return null;
+};
+
 interface CampusCanvasProps {
   mode: AppMode;
+  graphicsQuality?: GraphicsQuality;
   buildings: Building[];
   selectedBuildingId: string | null;
   hoveredBuildingId: string | null;
@@ -37,6 +53,7 @@ interface CampusCanvasProps {
 
 export const CampusCanvas: React.FC<CampusCanvasProps> = ({
   mode,
+  graphicsQuality = 'high',
   buildings,
   selectedBuildingId,
   hoveredBuildingId,
@@ -50,12 +67,14 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
   isTouring,
 }) => {
   const isExplorer = mode === 'explorer';
+  const isHighGraphics = isExplorer || graphicsQuality === 'high';
   const campusWorldRef = useRef<THREE.Group>(null);
 
   return (
     <div className="w-full h-full relative select-none">
       <Canvas
-        shadows
+        shadows={isHighGraphics}
+        dpr={isHighGraphics ? [1, 2] : [0.75, 1]}
         camera={{
           position: [-20, 160, 220],
           fov: 45,
@@ -63,11 +82,12 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
           far: 2000,
         }}
         gl={{
-          antialias: true,
+          antialias: isHighGraphics,
           powerPreference: 'high-performance',
           alpha: false,
         }}
       >
+        <GraphicsSync isHighGraphics={isHighGraphics} />
         <Suspense fallback={null}>
           {/* Dynamic Solar Lighting calculated for Erode */}
           <CampusLighting solarState={solarState} />
