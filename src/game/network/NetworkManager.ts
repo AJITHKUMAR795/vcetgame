@@ -1,7 +1,9 @@
 import { io, Socket } from 'socket.io-client';
 import {
+  BotHitPayload,
   GameModeType,
   HitConfirmedEvent,
+  InvasionSnapshot,
   KillFeedEntry,
   MatchEndedEvent,
   MatchSnapshot,
@@ -63,6 +65,7 @@ export class NetworkManager {
   private localPlayerId = 'local-player';
   private selfTeam: TeamId = 'alpha';
   private remotePlayers: Map<string, RemotePlayerState> = new Map();
+  private latestInvasion: InvasionSnapshot | null = null;
 
   private lastSentAt = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -106,6 +109,10 @@ export class NetworkManager {
 
   getRemotePlayerById(id: string): RemotePlayerState | undefined {
     return this.remotePlayers.get(id);
+  }
+
+  getLatestInvasion(): InvasionSnapshot | null {
+    return this.latestInvasion;
   }
 
   connect(options: ConnectLobbyOptions): void {
@@ -168,6 +175,7 @@ export class NetworkManager {
         if (data.selfId) this.localPlayerId = data.selfId;
         if (data.selfTeam) this.setSelfTeam(data.selfTeam);
         if (data.match) {
+          this.latestInvasion = data.match.invasion || null;
           this.matchUpdateListeners.forEach((cb) => cb(data.match!));
         }
 
@@ -202,6 +210,7 @@ export class NetworkManager {
         players: RemotePlayerState[];
       }) => {
         if (snapshot?.match) {
+          this.latestInvasion = snapshot.match.invasion || null;
           this.matchUpdateListeners.forEach((cb) => cb(snapshot.match!));
         }
         if (!snapshot?.players) return;
@@ -348,6 +357,7 @@ export class NetworkManager {
   disconnect(): void {
     this.cleanupSocket();
     this.remotePlayers.clear();
+    this.latestInvasion = null;
     this.emitPlayers();
     this.setPing(null);
     this.setStatus('disconnected');
@@ -384,6 +394,12 @@ export class NetworkManager {
   sendHitEvent(payload: PlayerHitPayload): void {
     if (this.socket && this.socket.connected) {
       this.socket.emit('player:hit', payload);
+    }
+  }
+
+  sendBotHitEvent(payload: BotHitPayload): void {
+    if (this.socket && this.socket.connected) {
+      this.socket.emit('bot:hit', payload);
     }
   }
 

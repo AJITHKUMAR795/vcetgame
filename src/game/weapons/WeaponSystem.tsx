@@ -76,6 +76,7 @@ export const WeaponSystem: React.FC = () => {
     remoteHitboxMeshesRef,
     crosshairSpreadRef,
     pushFloatingDamageNumber,
+    hitBot,
     matchSnapshot,
     selfTeam,
     playerStats,
@@ -349,8 +350,9 @@ export const WeaponSystem: React.FC = () => {
     );
     const maxPlayerDist = worldHit ? worldHit.distance : weapon.range;
 
-    // Test against remote player head & body hitboxes before wall distance (zero allocations)
+    // Test against remote player & invasion bot hitboxes before wall distance (zero allocations)
     let hitTargetId: string | null = null;
+    let hitBotId: string | null = null;
     let hitZone: HitZone = 'body';
 
     if (remoteHitboxMeshesRef.current.size > 0) {
@@ -367,14 +369,25 @@ export const WeaponSystem: React.FC = () => {
       _playerRaycaster.intersectObjects(_hitboxScratch, false, _rayHitsScratch);
       for (let i = 0; i < _rayHitsScratch.length; i++) {
         const hitItem = _rayHitsScratch[i];
+        if (hitItem.distance >= maxPlayerDist) continue;
+
+        const botId = hitItem.object.userData?.targetBotId as string | undefined;
+        if (botId) {
+          hitBotId = botId;
+          hitZone = (hitItem.object.userData?.hitZone as HitZone | undefined) || 'body';
+          _playerHitPoint.copy(hitItem.point);
+          break;
+        }
+
         const targetId = hitItem.object.userData?.targetPlayerId as string | undefined;
-        if (!targetId || hitItem.distance >= maxPlayerDist) continue;
+        if (!targetId) continue;
 
         const targetPlayer = networkManager.getRemotePlayerById(targetId);
         if (
-          matchSnapshot.gameMode === 'tdm' &&
-          targetPlayer &&
-          targetPlayer.team === selfTeam
+          (matchSnapshot.gameMode === 'tdm' &&
+            targetPlayer &&
+            targetPlayer.team === selfTeam) ||
+          matchSnapshot.gameMode === 'invasion'
         ) {
           continue;
         }
@@ -386,7 +399,27 @@ export const WeaponSystem: React.FC = () => {
       }
     }
 
-    if (hitTargetId) {
+    if (hitBotId) {
+      _hitPoint.copy(_playerHitPoint);
+      _hitNormal.copy(_rayDir).negate();
+      spawnImpactSparks(_hitPoint, _hitNormal);
+      const localRes = hitBot(
+        hitBotId,
+        hitZone,
+        [_hitPoint.x, _hitPoint.y, _hitPoint.z],
+        playerStats.activeWeaponId
+      );
+      if (localRes?.confirmedLocally) {
+        _projVec.copy(_hitPoint).project(camera);
+        let xPct = 50;
+        let yPct = 46;
+        if (_projVec.z < 1) {
+          xPct = Math.max(12, Math.min(88, (_projVec.x * 0.5 + 0.5) * 100));
+          yPct = Math.max(12, Math.min(88, (-_projVec.y * 0.5 + 0.5) * 100));
+        }
+        pushFloatingDamageNumber(localRes.damage, localRes.isHeadshot, xPct, yPct);
+      }
+    } else if (hitTargetId) {
       _hitPoint.copy(_playerHitPoint);
       _hitNormal.copy(_rayDir).negate();
       spawnImpactSparks(_hitPoint, _hitNormal);
@@ -438,6 +471,8 @@ export const WeaponSystem: React.FC = () => {
     playerTransformRef,
     campusColliderRef,
     remoteHitboxMeshesRef,
+    hitBot,
+    pushFloatingDamageNumber,
     matchSnapshot.gameMode,
     selfTeam,
     spawnImpactSparks,

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Crosshair, Play, Shield, Swords, Users, Zap } from 'lucide-react';
+import { Bot, Crosshair, Play, Shield, Swords, Users, Zap } from 'lucide-react';
 import { useGame } from './GameContext';
 import { ModeToggle } from './ModeToggle';
 import { GameModeType, PreferredTeamOption } from '../types';
@@ -60,7 +60,7 @@ export const LobbyOverlay: React.FC = () => {
       <div className="flex items-center justify-center my-auto py-4">
         <form
           onSubmit={handleDeploy}
-          className="w-full max-w-lg rounded-3xl bg-slate-950/92 border border-slate-700/80 shadow-[0_25px_70px_rgba(0,0,0,0.65)] p-6 sm:p-7 space-y-5"
+          className="w-full max-w-xl rounded-3xl bg-slate-950/92 border border-slate-700/80 shadow-[0_25px_70px_rgba(0,0,0,0.65)] p-6 sm:p-7 space-y-5"
         >
           <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
             <div>
@@ -113,7 +113,7 @@ export const LobbyOverlay: React.FC = () => {
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
               Match Format
             </label>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <button
                 type="button"
                 onClick={() => setGameMode('tdm')}
@@ -143,6 +143,22 @@ export const LobbyOverlay: React.FC = () => {
                 <div>
                   <div className="text-xs font-extrabold">Free-For-All</div>
                   <div className="text-[10px] text-slate-400">Every Cadet Solo</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setGameMode('invasion')}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition ${
+                  gameMode === 'invasion'
+                    ? 'bg-rose-500/15 border-rose-400 text-white shadow-lg shadow-rose-500/10'
+                    : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:border-slate-700'
+                }`}
+              >
+                <Bot className="w-4 h-4 text-rose-400 shrink-0" />
+                <div>
+                  <div className="text-xs font-extrabold">Bot Invasion</div>
+                  <div className="text-[10px] text-slate-400">Solo / Co-op Waves</div>
                 </div>
               </button>
             </div>

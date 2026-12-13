@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { PlayerController } from './player/PlayerController';
 import { WeaponSystem } from './weapons/WeaponSystem';
 import { RemotePlayers } from './network/RemotePlayers';
+import { InvasionSystem } from './invasion/InvasionSystem';
 
 interface GameSceneProps {
   campusWorldRef: React.RefObject<THREE.Group | null>;
@@ -20,6 +21,7 @@ export const GameScene: React.FC<GameSceneProps> = ({ campusWorldRef }) => {
       <PlayerController campusWorldRef={campusWorldRef} />
       <WeaponSystem />
       <RemotePlayers />
+      <InvasionSystem />
     </group>
   );
 };

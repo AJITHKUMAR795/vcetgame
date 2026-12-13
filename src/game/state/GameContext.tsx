@@ -16,6 +16,7 @@ import {
   FloatingDamageNumber,
   GameModeType,
   GameSettings,
+  HitZone,
   KillFeedEntry,
   MatchPhase,
   MatchSnapshot,
@@ -26,6 +27,7 @@ import {
   PreferredTeamOption,
   RemotePlayerState,
   TeamId,
+  Vec3,
   WeaponId,
 } from '../types';
 import { CAMPUS_SPAWN_POINTS, PLAYER_PHYSICS } from '../player/physics';
@@ -33,11 +35,24 @@ import { CampusCollider } from '../player/CampusCollider';
 import { WEAPONS } from '../weapons/weaponsConfig';
 import { ConnectLobbyOptions, networkManager } from '../network/NetworkManager';
 import { soundEngine } from '../audio/SoundEngine';
+import {
+  BOT_BODY_DAMAGE,
+  BOT_CRIT_DAMAGE,
+  InvasionWaveState,
+  WAVE_INTERMISSION_MS,
+} from '../invasion/invasionCore.mjs';
 
 export interface EliminationInfo {
   killerName: string;
   isHeadshot: boolean;
   respawnAt: number;
+}
+
+export interface InvasionHudState {
+  wave: number;
+  totalInWave: number;
+  remainingHostiles: number;
+  nextWaveAt: number | null;
 }
 
 interface GameContextValue {
@@ -91,6 +106,17 @@ interface GameContextValue {
 
   killFeed: KillFeedEntry[];
   eliminationInfo: EliminationInfo | null;
+
+  invasionHud: InvasionHudState;
+  setInvasionHud: React.Dispatch<React.SetStateAction<InvasionHudState>>;
+  offlineInvasionRef: React.MutableRefObject<InvasionWaveState | null>;
+  hitBot: (
+    botId: string,
+    hitZone: HitZone,
+    hitPoint: Vec3,
+    weaponId: WeaponId
+  ) => { damage: number; isHeadshot: boolean; confirmedLocally: boolean } | null;
+  applyOfflineBotDamage: (damage: number, botId: string) => void;
 
   requestPointerLock: () => void;
 
@@ -226,6 +252,12 @@ export const GameProvider: React.FC<{
   const [eliminationInfo, setEliminationInfo] = useState<EliminationInfo | null>(
     null
   );
+  const [invasionHud, setInvasionHud] = useState<InvasionHudState>({
+    wave: 1,
+    totalInWave: 0,
+    remainingHostiles: 0,
+    nextWaveAt: null,
+  });
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_GAME_SETTINGS);
 
   // Hydrate persisted settings from localStorage
@@ -271,6 +303,8 @@ export const GameProvider: React.FC<{
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const campusColliderRef = useRef<CampusCollider | null>(null);
   const remoteHitboxMeshesRef = useRef<Set<THREE.Mesh>>(new Set());
+  const offlineInvasionRef = useRef<InvasionWaveState | null>(null);
+  const offlineRespawnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatsRef = useRef<PlayerStats>(playerStats);
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastShotAtRef = useRef<number>(0);
@@ -440,6 +474,22 @@ export const GameProvider: React.FC<{
 
     const unsubMatchUpdate = networkManager.onMatchUpdate((snapshot) => {
       setMatchSnapshot(snapshot);
+      if (snapshot.invasion) {
+        const inv = snapshot.invasion;
+        setInvasionHud((prev) =>
+          prev.wave === inv.wave &&
+          prev.totalInWave === inv.totalInWave &&
+          prev.remainingHostiles === inv.remainingHostiles &&
+          prev.nextWaveAt === inv.nextWaveAt
+            ? prev
+            : {
+                wave: inv.wave,
+                totalInWave: inv.totalInWave,
+                remainingHostiles: inv.remainingHostiles,
+                nextWaveAt: inv.nextWaveAt,
+              }
+        );
+      }
     });
 
     const unsubMatchEnded = networkManager.onMatchEnded((event) => {
@@ -500,6 +550,7 @@ export const GameProvider: React.FC<{
       unsubMatchStarted();
       networkManager.disconnect();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+      if (offlineRespawnTimerRef.current) clearTimeout(offlineRespawnTimerRef.current);
       if (campusColliderRef.current) {
         campusColliderRef.current.dispose();
         campusColliderRef.current = null;
@@ -572,6 +623,13 @@ export const GameProvider: React.FC<{
       setMatchSummary(null);
       setKillFeed([]);
       setEliminationInfo(null);
+      offlineInvasionRef.current = null;
+      setInvasionHud({
+        wave: 1,
+        totalInWave: 0,
+        remainingHostiles: 0,
+        nextWaveAt: null,
+      });
       setMatchSnapshot(createDefaultMatchSnapshot(cleanRoom, normalized.gameMode));
 
       const freshStats = createInitialStats(cleanName);
@@ -615,6 +673,11 @@ export const GameProvider: React.FC<{
     if (typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock();
     }
+    if (offlineRespawnTimerRef.current) {
+      clearTimeout(offlineRespawnTimerRef.current);
+      offlineRespawnTimerRef.current = null;
+    }
+    offlineInvasionRef.current = null;
     networkManager.disconnect();
     setHasEnteredArena(false);
     setIsScoreboardOpen(false);
@@ -622,6 +685,136 @@ export const GameProvider: React.FC<{
     setEliminationInfo(null);
     setMatchPhase('lobby');
   }, []);
+
+  const hitBot = useCallback(
+    (
+      botId: string,
+      hitZone: HitZone,
+      hitPoint: Vec3,
+      weaponId: WeaponId
+    ): { damage: number; isHeadshot: boolean; confirmedLocally: boolean } | null => {
+      if (networkStatus === 'connected') {
+        networkManager.sendBotHitEvent({
+          botId,
+          hitZone,
+          hitPoint,
+          weaponId,
+        });
+        return null;
+      }
+
+      const inv = offlineInvasionRef.current;
+      if (!inv) return null;
+      const idx = inv.bots.findIndex((b) => b.id === botId);
+      if (idx === -1) return null;
+
+      const bot = inv.bots[idx];
+      const isHeadshot = hitZone === 'head';
+      const damage = isHeadshot ? BOT_CRIT_DAMAGE : BOT_BODY_DAMAGE;
+      bot.health = Math.max(0, bot.health - damage);
+
+      hitmarkerRef.current.isHeadshot = isHeadshot;
+      hitmarkerRef.current.triggeredAt = performance.now();
+      soundEngine.playHitmarker(isHeadshot);
+
+      if (bot.health <= 0) {
+        const botPos: Vec3 = [...bot.position];
+        const botTier = bot.tier;
+        inv.bots.splice(idx, 1);
+        soundEngine.playEliminationChime();
+
+        commitStats((prev) => ({
+          ...prev,
+          kills: prev.kills + 1,
+          score: prev.score + (isHeadshot ? 150 : 100),
+        }));
+
+        const entry: KillFeedEntry = {
+          id: `${Date.now()}-${botId}`,
+          killerId: playerStatsRef.current.id,
+          killerName: playerStatsRef.current.name,
+          killerTeam: 'coop',
+          victimId: botId,
+          victimName: botTier === 'enforcer' ? 'Enforcer Drone' : 'Recon Drone',
+          victimTeam: 'omega',
+          weaponId,
+          isHeadshot,
+          position: botPos,
+          killerStats: {
+            kills: playerStatsRef.current.kills,
+            deaths: playerStatsRef.current.deaths,
+            score: playerStatsRef.current.score,
+          },
+          victimStats: { kills: 0, deaths: 0, score: 0 },
+          respawnInMs: 0,
+          timestamp: Date.now(),
+        };
+        setKillFeed((prev) => [entry, ...prev].slice(0, 5));
+        setTimeout(() => {
+          setKillFeed((prev) => prev.filter((k) => k.id !== entry.id));
+        }, 6500);
+
+        if (inv.bots.length === 0 && inv.nextWaveAt === null) {
+          inv.nextWaveAt = Date.now() + WAVE_INTERMISSION_MS;
+        }
+
+        setInvasionHud({
+          wave: inv.wave,
+          totalInWave: inv.totalInWave,
+          remainingHostiles: inv.bots.length,
+          nextWaveAt: inv.nextWaveAt,
+        });
+      }
+
+      return { damage, isHeadshot, confirmedLocally: true };
+    },
+    [networkStatus, commitStats]
+  );
+
+  const applyOfflineBotDamage = useCallback(
+    (damage: number, _botId: string) => {
+      const cur = playerStatsRef.current;
+      if (!cur.isAlive || matchPhase !== 'playing') return;
+
+      damageFlashRef.current.triggeredAt = performance.now();
+      const nextHp = Math.max(0, cur.health - damage);
+
+      if (nextHp > 0) {
+        commitStats((prev) => ({
+          ...prev,
+          health: nextHp,
+        }));
+        return;
+      }
+
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+
+      commitStats((prev) => ({
+        ...prev,
+        health: 0,
+        isAlive: false,
+        isReloading: false,
+        deaths: prev.deaths + 1,
+      }));
+      setEliminationInfo({
+        killerName: 'Hostile Drone',
+        isHeadshot: false,
+        respawnAt: Date.now() + 3000,
+      });
+
+      if (offlineRespawnTimerRef.current) {
+        clearTimeout(offlineRespawnTimerRef.current);
+      }
+      offlineRespawnTimerRef.current = setTimeout(() => {
+        offlineRespawnTimerRef.current = null;
+        respawnPlayer();
+      }, 3000);
+    },
+    [commitStats, matchPhase] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const logCurrentCoords = useCallback(() => {
     const snap = formatCoordsSnapshot(playerTransformRef.current);
@@ -849,6 +1042,11 @@ export const GameProvider: React.FC<{
       pushFloatingDamageNumber,
       killFeed,
       eliminationInfo,
+      invasionHud,
+      setInvasionHud,
+      offlineInvasionRef,
+      hitBot,
+      applyOfflineBotDamage,
       requestPointerLock,
       playerTransformRef,
       playerStats,
@@ -889,6 +1087,11 @@ export const GameProvider: React.FC<{
       pushFloatingDamageNumber,
       killFeed,
       eliminationInfo,
+      invasionHud,
+      setInvasionHud,
+      offlineInvasionRef,
+      hitBot,
+      applyOfflineBotDamage,
       requestPointerLock,
       playerStats,
       remotePlayers,

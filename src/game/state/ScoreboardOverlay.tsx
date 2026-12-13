@@ -118,6 +118,7 @@ export const ScoreboardOverlay: React.FC = () => {
   ].sort((a, b) => b.kills - a.kills || b.score - a.score || a.deaths - b.deaths);
 
   const isTdm = matchSnapshot.gameMode === 'tdm';
+  const isInvasion = matchSnapshot.gameMode === 'invasion';
   const alphaRows = allStandings.filter((p) => p.team === 'alpha');
   const omegaRows = allStandings.filter((p) => p.team === 'omega');
 
@@ -128,12 +129,26 @@ export const ScoreboardOverlay: React.FC = () => {
           <div>
             <div className="text-[10px] font-black uppercase tracking-widest text-emerald-400">
               Room {matchSnapshot.roomId} •{' '}
-              {isTdm ? 'Team Deathmatch (Alpha vs. Omega)' : 'Free-For-All'}
+              {isInvasion
+                ? 'Bot / Invasion Mode (Co-op)'
+                : isTdm
+                ? 'Team Deathmatch (Alpha vs. Omega)'
+                : 'Free-For-All'}
             </div>
             <h3 className="text-lg font-black text-white">Live Match Scoreboard</h3>
           </div>
           <div className="text-xs font-mono text-slate-300">
-            First to <span className="text-amber-400 font-bold">{matchSnapshot.scoreLimit}</span> Eliminations
+            {isInvasion ? (
+              <span>Survive Infinite AI Waves</span>
+            ) : (
+              <>
+                First to{' '}
+                <span className="text-amber-400 font-bold">
+                  {matchSnapshot.scoreLimit}
+                </span>{' '}
+                Eliminations
+              </>
+            )}
           </div>
         </div>
 
@@ -154,8 +169,16 @@ export const ScoreboardOverlay: React.FC = () => {
           </div>
         ) : (
           <PlayerRowsTable
-            title="Free-For-All Standings"
-            accentClass="bg-fuchsia-500/15 text-fuchsia-300"
+            title={
+              isInvasion
+                ? 'Co-op Defenders Standings'
+                : 'Free-For-All Standings'
+            }
+            accentClass={
+              isInvasion
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : 'bg-fuchsia-500/15 text-fuchsia-300'
+            }
             rows={allStandings}
             selfId={selfId}
           />

@@ -17,6 +17,7 @@ import {
   LogOut,
   Clock,
   Sliders,
+  Bot,
 } from 'lucide-react';
 import { useGame } from './GameContext';
 import { ModeToggle } from './ModeToggle';
@@ -197,6 +198,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     floatingDamageNumbers,
     killFeed,
     eliminationInfo,
+    invasionHud,
+    lobbyOptions,
+    joinMatch,
     logCurrentCoords,
     requestPointerLock,
     switchWeapon,
@@ -209,6 +213,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [reloadRemainingSec, setReloadRemainingSec] = useState(0);
   const [respawnCountdown, setRespawnCountdown] = useState(0);
   const [matchTimeRemainingMs, setMatchTimeRemainingMs] = useState(5 * 60 * 1000);
+  const [waveCountdownSec, setWaveCountdownSec] = useState(0);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const activeWeapon = WEAPONS[playerStats.activeWeaponId];
@@ -266,6 +271,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return () => clearInterval(id);
   }, [eliminationInfo]);
 
+  useEffect(() => {
+    if (!invasionHud.nextWaveAt) {
+      setWaveCountdownSec(0);
+      return;
+    }
+    const updateWave = () => {
+      const rem = Math.max(0, (invasionHud.nextWaveAt! - Date.now()) / 1000);
+      setWaveCountdownSec(rem);
+    };
+    updateWave();
+    const id = setInterval(updateWave, 100);
+    return () => clearInterval(id);
+  }, [invasionHud.nextWaveAt]);
+
   if (matchPhase === 'lobby') {
     return <LobbyOverlay />;
   }
@@ -276,6 +295,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const isLowAmmo = magCount > 0 && magCount <= Math.ceil(activeWeapon.magSize * 0.3);
   const isTdm = matchSnapshot.gameMode === 'tdm';
+  const isInvasion = matchSnapshot.gameMode === 'invasion';
   const ffaLeaderKills = Math.max(
     playerStats.kills,
     ...remotePlayers.map((p) => p.kills)
@@ -377,9 +397,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
 
-        {/* Top-Center: Match Timer & Score Limit */}
+        {/* Top-Center: Match Timer / Score Limit OR Invasion Wave & Hostiles */}
         <div className="hidden md:flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-950/90 border border-slate-700/80 backdrop-blur-xl shadow-2xl">
-          {isTdm ? (
+          {isInvasion ? (
+            <>
+              <div className="flex items-center gap-2">
+                <Bot className="w-4 h-4 text-rose-400" />
+                <div>
+                  <div className="text-[9px] font-black uppercase tracking-wider text-rose-400">
+                    Invasion
+                  </div>
+                  <div className="font-mono text-sm font-black text-white leading-tight">
+                    WAVE {String(invasionHud.wave).padStart(2, '0')}
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-3 py-1 rounded-xl bg-slate-900 border border-slate-800 text-center">
+                {invasionHud.nextWaveAt ? (
+                  <>
+                    <div className="font-mono text-xs font-black text-emerald-400">
+                      WAVE CLEARED
+                    </div>
+                    <div className="text-[10px] font-mono text-amber-300">
+                      Next in {waveCountdownSec.toFixed(1)}s
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="font-mono text-sm font-black text-rose-300">
+                      {invasionHud.remainingHostiles} / {invasionHud.totalInWave}
+                    </div>
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                      Hostiles Remaining
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="text-right">
+                <div className="text-[9px] font-black uppercase tracking-wider text-amber-400">
+                  Score
+                </div>
+                <div className="font-mono text-sm font-black text-white leading-tight">
+                  {playerStats.score}
+                </div>
+              </div>
+            </>
+          ) : isTdm ? (
             <>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
@@ -670,6 +735,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       <span>Respawn</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      joinMatch({
+                        ...lobbyOptions,
+                        gameMode: isInvasion ? 'tdm' : 'invasion',
+                      });
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                      isInvasion
+                        ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border-rose-500/40'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5 text-rose-400" />
+                    <span>{isInvasion ? 'Switch to PvP' : 'Bot Invasion'}</span>
+                  </button>
 
                   <button
                     type="button"

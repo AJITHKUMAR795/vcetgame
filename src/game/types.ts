@@ -12,9 +12,9 @@ export type NetworkStatus =
 
 export type MatchPhase = 'lobby' | 'playing' | 'ended';
 
-export type GameModeType = 'tdm' | 'ffa';
+export type GameModeType = 'tdm' | 'ffa' | 'invasion';
 
-export type TeamId = 'alpha' | 'omega' | 'ffa';
+export type TeamId = 'alpha' | 'omega' | 'ffa' | 'coop';
 
 export type PreferredTeamOption = 'auto' | 'alpha' | 'omega';
 
@@ -116,6 +116,39 @@ export interface PlayerHitPayload {
   weaponId: WeaponId;
 }
 
+export interface BotHitPayload {
+  botId: string;
+  hitZone: HitZone;
+  hitPoint: Vec3;
+  weaponId: WeaponId;
+}
+
+export interface InvasionBotView {
+  id: string;
+  tier: 'drone' | 'enforcer';
+  position: Vec3;
+  yaw: number;
+  health: number;
+  maxHealth: number;
+  mode: 'patrol' | 'engage';
+}
+
+export interface InvasionBoltView {
+  id: string;
+  position: Vec3;
+  velocity: Vec3;
+  tier: 'drone' | 'enforcer';
+}
+
+export interface InvasionSnapshot {
+  wave: number;
+  totalInWave: number;
+  remainingHostiles: number;
+  nextWaveAt: number | null;
+  bots: InvasionBotView[];
+  bolts: InvasionBoltView[];
+}
+
 export interface HitConfirmedEvent {
   targetId: string;
   damage: number;
@@ -179,6 +212,7 @@ export interface MatchSnapshot {
   nextMatchAt: number | null;
   scoreLimit: number;
   teamScores: { alpha: number; omega: number };
+  invasion?: InvasionSnapshot | null;
 }
 
 export interface MatchStanding {
