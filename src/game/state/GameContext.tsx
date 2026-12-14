@@ -751,10 +751,22 @@ export const GameProvider: React.FC<{
         inv.bots.splice(idx, 1);
         soundEngine.playEliminationChime();
 
+        const waveCleared = inv.bots.length === 0;
         commitStats((prev) => ({
           ...prev,
           kills: prev.kills + 1,
           score: prev.score + (isHeadshot ? 150 : 100),
+          reserveAmmo: waveCleared
+            ? {
+                rifle: WEAPONS.rifle.reserveMax,
+                smg: WEAPONS.smg.reserveMax,
+                pistol: WEAPONS.pistol.reserveMax,
+              }
+            : {
+                rifle: Math.min(WEAPONS.rifle.reserveMax, prev.reserveAmmo.rifle + 15),
+                smg: Math.min(WEAPONS.smg.reserveMax, prev.reserveAmmo.smg + 20),
+                pistol: Math.min(WEAPONS.pistol.reserveMax, prev.reserveAmmo.pistol + 5),
+              },
         }));
 
         const entry: KillFeedEntry = {
@@ -949,6 +961,9 @@ export const GameProvider: React.FC<{
     if (prev.magAmmo[wId] <= 0) {
       if (prev.reserveAmmo[wId] > 0) {
         reloadWeapon();
+      } else if (elapsed >= 250) {
+        lastShotAtRef.current = now;
+        soundEngine.playDryFire();
       }
       return false;
     }

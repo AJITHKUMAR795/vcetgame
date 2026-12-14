@@ -110,6 +110,27 @@ class SoundEngine {
     noise.stop(now + 0.14);
   }
 
+  playDryFire(): void {
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1100, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.035);
+  }
+
   playReloadClick(phase: 'start' | 'finish'): void {
     const audio = this.ensureContext();
     if (!audio) return;

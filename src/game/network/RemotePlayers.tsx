@@ -174,10 +174,10 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
 
   return (
     <group ref={rootRef} name={`remote-player-${player.id}`}>
-      {/* Body Hitbox (Invisible, Raycast-Enabled) */}
+      {/* Body Hitbox (Invisible, DoubleSide for point-blank hitscan) */}
       <mesh ref={bodyHitboxRef} position={[0, 0.68, 0]}>
-        <boxGeometry args={[0.72, 1.34, 0.46]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+        <boxGeometry args={[0.76, 1.38, 0.5]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} side={THREE.DoubleSide} />
       </mesh>
 
       {/* Left & Right Armored Legs */}
@@ -217,8 +217,8 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
       {/* Helmeted Head, Visor & Headshot Hitbox */}
       <group ref={headRef} position={[0, 1.56, 0]}>
         <mesh ref={headHitboxRef} position={[0, 0.02, 0]}>
-          <sphereGeometry args={[0.28, 10, 10]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+          <sphereGeometry args={[0.3, 10, 10]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} side={THREE.DoubleSide} />
         </mesh>
 
         <mesh castShadow>

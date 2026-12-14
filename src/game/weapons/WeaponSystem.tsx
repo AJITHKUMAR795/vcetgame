@@ -54,6 +54,7 @@ const _tangent2 = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
 const _playerHitPoint = new THREE.Vector3();
 const _playerRaycaster = new THREE.Raycaster();
+const _pointBlankBox = new THREE.Box3();
 const _hitboxScratch: THREE.Mesh[] = [];
 const _rayHitsScratch: THREE.Intersection[] = [];
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -139,6 +140,7 @@ export const WeaponSystem: React.FC = () => {
   // Animation & input state
   const isMouseDownRef = useRef(false);
   const isFireKeyDownRef = useRef(false);
+  const fireBufferUntilRef = useRef(0);
   const recoilZRef = useRef(0);
   const recoilPitchRef = useRef(0);
   const recoilRollRef = useRef(0);
@@ -319,11 +321,13 @@ export const WeaponSystem: React.FC = () => {
     []
   );
 
-  const tryShoot = useCallback(() => {
-    if (document.pointerLockElement !== gl.domElement) return;
+  const tryShoot = useCallback((): boolean => {
+    if (document.pointerLockElement !== gl.domElement) return false;
 
     const didFire = fireWeapon();
-    if (!didFire) return;
+    if (!didFire) return false;
+
+    fireBufferUntilRef.current = 0;
 
     const weaponId = playerStatsRef.current.activeWeaponId;
     const weapon = WEAPONS[weaponId];
@@ -351,7 +355,7 @@ export const WeaponSystem: React.FC = () => {
     // Ensure camera & viewmodel world matrices are current on this exact input event
     camera.updateMatrixWorld(true);
 
-    // Hitscan raycast from center of camera
+    // Hitscan raycast from center of camera (near=0.01 supports point-blank shots)
     camera.getWorldPosition(_rayOrigin);
     camera.getWorldDirection(_rayDir);
 
@@ -373,7 +377,7 @@ export const WeaponSystem: React.FC = () => {
     const worldHit = campusColliderRef.current?.raycast(
       _rayOrigin,
       _rayDir,
-      0.2,
+      0.01,
       weapon.range
     );
     const maxPlayerDist = worldHit ? worldHit.distance : weapon.range;
@@ -383,6 +387,23 @@ export const WeaponSystem: React.FC = () => {
     let hitBotId: string | null = null;
     let hitZone: HitZone = 'body';
 
+    const canHitEnemyMesh = (obj: THREE.Object3D): boolean => {
+      const botId = obj.userData?.targetBotId as string | undefined;
+      if (botId) return true;
+      const targetId = obj.userData?.targetPlayerId as string | undefined;
+      if (!targetId) return false;
+      const targetPlayer = networkManager.getRemotePlayerById(targetId);
+      if (
+        (matchSnapshotRef.current.gameMode === 'tdm' &&
+          targetPlayer &&
+          targetPlayer.team === selfTeamRef.current) ||
+        matchSnapshotRef.current.gameMode === 'invasion'
+      ) {
+        return false;
+      }
+      return true;
+    };
+
     if (remoteHitboxMeshesRef.current.size > 0) {
       _hitboxScratch.length = 0;
       for (const hb of remoteHitboxMeshesRef.current) {
@@ -390,7 +411,7 @@ export const WeaponSystem: React.FC = () => {
         _hitboxScratch.push(hb);
       }
       _playerRaycaster.set(_rayOrigin, _rayDir);
-      _playerRaycaster.near = 0.2;
+      _playerRaycaster.near = 0.01;
       _playerRaycaster.far = maxPlayerDist;
 
       _rayHitsScratch.length = 0;
@@ -398,6 +419,7 @@ export const WeaponSystem: React.FC = () => {
       for (let i = 0; i < _rayHitsScratch.length; i++) {
         const hitItem = _rayHitsScratch[i];
         if (hitItem.distance >= maxPlayerDist) continue;
+        if (!canHitEnemyMesh(hitItem.object)) continue;
 
         const botId = hitItem.object.userData?.targetBotId as string | undefined;
         if (botId) {
@@ -408,22 +430,37 @@ export const WeaponSystem: React.FC = () => {
         }
 
         const targetId = hitItem.object.userData?.targetPlayerId as string | undefined;
-        if (!targetId) continue;
-
-        const targetPlayer = networkManager.getRemotePlayerById(targetId);
-        if (
-          (matchSnapshotRef.current.gameMode === 'tdm' &&
-            targetPlayer &&
-            targetPlayer.team === selfTeamRef.current) ||
-          matchSnapshotRef.current.gameMode === 'invasion'
-        ) {
-          continue;
+        if (targetId) {
+          hitTargetId = targetId;
+          hitZone = (hitItem.object.userData?.hitZone as HitZone | undefined) || 'body';
+          _playerHitPoint.copy(hitItem.point);
+          break;
         }
+      }
 
-        hitTargetId = targetId;
-        hitZone = (hitItem.object.userData?.hitZone as HitZone | undefined) || 'body';
-        _playerHitPoint.copy(hitItem.point);
-        break;
+      // Point-blank fallback: if camera is inside a target's hitbox volume (< 0.5m)
+      if (!hitBotId && !hitTargetId) {
+        for (let i = 0; i < _hitboxScratch.length; i++) {
+          const hb = _hitboxScratch[i];
+          if (!canHitEnemyMesh(hb)) continue;
+          _pointBlankBox.setFromObject(hb);
+          if (_pointBlankBox.containsPoint(_rayOrigin)) {
+            const botId = hb.userData?.targetBotId as string | undefined;
+            const targetId = hb.userData?.targetPlayerId as string | undefined;
+            if (botId) {
+              hitBotId = botId;
+              hitZone = (hb.userData?.hitZone as HitZone | undefined) || 'body';
+              _playerHitPoint.copy(_rayOrigin).addScaledVector(_rayDir, 0.25);
+              break;
+            }
+            if (targetId) {
+              hitTargetId = targetId;
+              hitZone = (hb.userData?.hitZone as HitZone | undefined) || 'body';
+              _playerHitPoint.copy(_rayOrigin).addScaledVector(_rayDir, 0.25);
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -483,12 +520,13 @@ export const WeaponSystem: React.FC = () => {
       _hitPoint.copy(_rayOrigin).addScaledVector(_rayDir, weapon.range);
     }
 
-    // Muzzle barrel origin for tracer line
-    if (muzzleTipRef.current) {
+    // Muzzle barrel origin for tracer line (keep tracer forward at point-blank < 0.78m)
+    const hitDist = _rayOrigin.distanceTo(_hitPoint);
+    if (muzzleTipRef.current && hitDist >= 0.78) {
       muzzleTipRef.current.getWorldPosition(_muzzleWorld);
     } else {
-      _muzzleWorld.copy(_rayOrigin).addScaledVector(_rayDir, 0.7);
-      _muzzleWorld.y -= 0.1;
+      _muzzleWorld.copy(_rayOrigin).addScaledVector(_rayDir, Math.min(0.15, hitDist * 0.25));
+      _muzzleWorld.y -= 0.06;
     }
 
     spawnTracer(_muzzleWorld, _hitPoint, weapon.color);
@@ -501,6 +539,7 @@ export const WeaponSystem: React.FC = () => {
       weaponId,
       timestamp: Date.now(),
     });
+    return true;
   }, [
     gl,
     fireWeapon,
@@ -516,11 +555,12 @@ export const WeaponSystem: React.FC = () => {
     spawnTracer,
   ]);
 
-  // Pointer, mouse & keyboard fire listeners (supports moving+shooting on both mouse and laptop trackpads)
+  // Pointer, mouse & keyboard fire listeners (buffered clicks + reliable moving/trackpad support)
   useEffect(() => {
     const startMouseFire = () => {
       if (document.pointerLockElement !== gl.domElement) return;
       isMouseDownRef.current = true;
+      fireBufferUntilRef.current = performance.now() + 140;
       tryShoot();
     };
 
@@ -542,11 +582,12 @@ export const WeaponSystem: React.FC = () => {
 
     const handlePointerMove = (e: MouseEvent | PointerEvent) => {
       if (document.pointerLockElement !== gl.domElement) return;
+      // Recover held mouse state if a browser dropped the initial down event,
+      // but never force-clear on transient 0-buttons move events.
       if ((e.buttons & 1) === 1 && !isMouseDownRef.current) {
         isMouseDownRef.current = true;
+        fireBufferUntilRef.current = performance.now() + 140;
         tryShoot();
-      } else if ((e.buttons & 1) === 0 && isMouseDownRef.current) {
-        isMouseDownRef.current = false;
       }
     };
 
@@ -557,6 +598,7 @@ export const WeaponSystem: React.FC = () => {
       if (e.code === 'KeyF') {
         if (document.pointerLockElement !== gl.domElement) return;
         isFireKeyDownRef.current = true;
+        fireBufferUntilRef.current = performance.now() + 140;
         if (!e.repeat) {
           tryShoot();
         }
@@ -572,6 +614,7 @@ export const WeaponSystem: React.FC = () => {
     const resetInputs = () => {
       isMouseDownRef.current = false;
       isFireKeyDownRef.current = false;
+      fireBufferUntilRef.current = 0;
     };
 
     window.addEventListener('pointerdown', handlePointerDown);
@@ -604,11 +647,12 @@ export const WeaponSystem: React.FC = () => {
     const liveStats = playerStatsRef.current;
     const liveWeapon = WEAPONS[liveStats.activeWeaponId];
 
-    // 1. Hold-to-auto-fire (mouse button OR secondary F key)
+    // 1. Hold-to-auto-fire + 140ms buffered tap fire
+    const hasBufferedFire = performance.now() <= fireBufferUntilRef.current;
     if (
-      (isMouseDownRef.current || isFireKeyDownRef.current) &&
-      liveWeapon.isAutomatic &&
-      document.pointerLockElement === gl.domElement
+      document.pointerLockElement === gl.domElement &&
+      (((isMouseDownRef.current || isFireKeyDownRef.current) && liveWeapon.isAutomatic) ||
+        hasBufferedFire)
     ) {
       tryShoot();
     }
@@ -738,7 +782,7 @@ export const WeaponSystem: React.FC = () => {
         const worldAimHit = campusColliderRef.current?.raycast(
           _rayOrigin,
           _rayDir,
-          0.2,
+          0.01,
           liveWeapon.range
         );
         const maxAimDist = worldAimHit ? worldAimHit.distance : liveWeapon.range;
@@ -753,7 +797,7 @@ export const WeaponSystem: React.FC = () => {
             _hitboxScratch.push(hb);
           }
           _playerRaycaster.set(_rayOrigin, _rayDir);
-          _playerRaycaster.near = 0.2;
+          _playerRaycaster.near = 0.01;
           _playerRaycaster.far = maxAimDist;
           _rayHitsScratch.length = 0;
           _playerRaycaster.intersectObjects(_hitboxScratch, false, _rayHitsScratch);

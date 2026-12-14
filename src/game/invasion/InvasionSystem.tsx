@@ -161,16 +161,16 @@ const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
   return (
     <group ref={rootRef} name={`invasion-bot-${bot.id}`} scale={[scale, scale, scale]}>
       <group ref={hoverGroupRef} position={[0, 1.25, 0]}>
-        {/* Invisible Body Hitbox */}
+        {/* Double-Sided Body Hitbox for reliable point-blank hitscan */}
         <mesh ref={bodyHitboxRef}>
-          <boxGeometry args={[1.05, 0.9, 1.05]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+          <boxGeometry args={[1.16, 1.12, 1.16]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} side={THREE.DoubleSide} />
         </mesh>
 
-        {/* Invisible Critical Core / Headshot Hitbox */}
+        {/* Double-Sided Critical Core / Headshot Hitbox */}
         <mesh ref={coreHitboxRef} position={[0, 0.05, -0.28]}>
-          <sphereGeometry args={[0.3, 10, 10]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+          <sphereGeometry args={[0.34, 10, 10]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} side={THREE.DoubleSide} />
         </mesh>
 
         {/* Armored Drone Chassis */}
