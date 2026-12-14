@@ -37,8 +37,24 @@ const SEND_INTERVAL_MS = 40; // 25 ticks per second
 const PING_INTERVAL_MS = 2000;
 
 function resolveSocketUrl(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const queryServer = params.get('server')?.trim();
+      if (queryServer) {
+        localStorage.setItem('vcet-socket-url', queryServer);
+        return queryServer;
+      }
+      const stored = localStorage.getItem('vcet-socket-url')?.trim();
+      if (stored && !process.env.NEXT_PUBLIC_SOCKET_URL) {
+        return stored;
+      }
+    } catch {
+      // Ignore storage/URL access errors
+    }
+  }
   if (process.env.NEXT_PUBLIC_SOCKET_URL) {
-    return process.env.NEXT_PUBLIC_SOCKET_URL;
+    return process.env.NEXT_PUBLIC_SOCKET_URL.trim();
   }
   if (typeof window !== 'undefined') {
     const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
@@ -146,7 +162,7 @@ export class NetworkManager {
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
-      timeout: 3500,
+      timeout: 20000,
     });
 
     this.socket = socket;
