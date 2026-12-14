@@ -19,6 +19,9 @@ const _delta = new THREE.Vector3();
 const _mid = new THREE.Vector3();
 const _end = new THREE.Vector3();
 const _start = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _tagPos = new THREE.Vector3();
+const _tagDir = new THREE.Vector3();
 
 function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -31,7 +34,7 @@ interface RemoteAvatarProps {
 }
 
 const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
-  const { registerRemoteHitbox, unregisterRemoteHitbox } = useGame();
+  const { campusColliderRef, registerRemoteHitbox, unregisterRemoteHitbox } = useGame();
 
   const rootRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -40,6 +43,7 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
   const rightLegRef = useRef<THREE.Mesh>(null);
   const bodyHitboxRef = useRef<THREE.Mesh>(null);
   const headHitboxRef = useRef<THREE.Mesh>(null);
+  const tagRef = useRef<HTMLDivElement>(null);
   const stridePhaseRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
 
@@ -79,7 +83,7 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
     };
   }, [player.id, registerRemoteHitbox, unregisterRemoteHitbox]);
 
-  useFrame((_, rawDelta) => {
+  useFrame(({ camera }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const root = rootRef.current;
     if (!root) return;
@@ -144,6 +148,27 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
           1 - Math.exp(-12 * dt)
         );
       }
+    }
+
+    // Hide floating nametag when occluded behind a building wall
+    if (tagRef.current) {
+      camera.getWorldPosition(_camPos);
+      _tagPos.set(root.position.x, root.position.y + 1.55, root.position.z);
+      _tagDir.subVectors(_tagPos, _camPos);
+      const dist = _tagDir.length();
+      let occluded = dist > 60;
+      if (!occluded && dist > 0.6 && campusColliderRef.current) {
+        _tagDir.divideScalar(dist);
+        const wallHit = campusColliderRef.current.raycast(
+          _camPos,
+          _tagDir,
+          0.2,
+          dist - 0.45
+        );
+        if (wallHit) occluded = true;
+      }
+      tagRef.current.style.visibility = occluded ? 'hidden' : 'visible';
+      tagRef.current.style.opacity = occluded ? '0' : '1';
     }
   });
 
@@ -226,9 +251,12 @@ const RemoteAvatar: React.FC<RemoteAvatarProps> = ({ player }) => {
         </mesh>
       </group>
 
-      {/* Floating Nametag & Health Bar */}
+      {/* Floating Nametag & Health Bar (hidden when behind walls) */}
       <Html position={[0, 2.18, 0]} center distanceFactor={24} occlude={false}>
-        <div className="px-2.5 py-1 rounded-lg bg-slate-950/90 border border-slate-700/80 text-[10px] text-white font-bold whitespace-nowrap pointer-events-none shadow-lg">
+        <div
+          ref={tagRef}
+          className="px-2.5 py-1 rounded-lg bg-slate-950/90 border border-slate-700/80 text-[10px] text-white font-bold whitespace-nowrap pointer-events-none shadow-lg"
+        >
           <div className="flex items-center justify-center gap-1.5 mb-1">
             <span
               className="w-2 h-2 rounded-full"

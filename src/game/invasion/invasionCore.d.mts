@@ -6,6 +6,7 @@ export interface InvasionObstacle {
   cz: number;
   hw: number;
   hl: number;
+  minY: number;
   height: number;
   cos: number;
   sin: number;
@@ -73,6 +74,16 @@ export function spawnWaveBots(
   obstacles: InvasionObstacle[]
 ): void;
 
+export type WorldOcclusionFn = (
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  pad?: number
+) => boolean;
+
 export function stepInvasionSimulation(
   state: InvasionWaveState,
   dt: number,
@@ -80,7 +91,8 @@ export function stepInvasionSimulation(
   players: { id: string; position: Vec3; isAlive: boolean }[],
   spawnPoints: { position: Vec3; yaw?: number }[],
   arenaBounds: { minX: number; maxX: number; minZ: number; maxZ: number },
-  obstacles: InvasionObstacle[]
+  obstacles: InvasionObstacle[],
+  worldOcclusionFn?: WorldOcclusionFn | null
 ): {
   playerHits: {
     playerId: string;

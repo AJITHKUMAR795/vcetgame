@@ -23,6 +23,11 @@ const _boltQuat = new THREE.Quaternion();
 const _boltMatrix = new THREE.Matrix4();
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 const _botTargetPos = new THREE.Vector3();
+const _occOrigin = new THREE.Vector3();
+const _occDir = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _losTarget = new THREE.Vector3();
+const _losDir = new THREE.Vector3();
 
 function lerpAngle(current: number, target: number, alpha: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -37,6 +42,7 @@ interface DroneAvatarProps {
 
 const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
   const {
+    campusColliderRef,
     registerRemoteHitbox,
     unregisterRemoteHitbox,
     offlineInvasionRef,
@@ -47,6 +53,7 @@ const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
   const ringRef = useRef<THREE.Mesh>(null);
   const bodyHitboxRef = useRef<THREE.Mesh>(null);
   const coreHitboxRef = useRef<THREE.Mesh>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
   const initializedRef = useRef(false);
 
   const isEnforcer = bot.tier === 'enforcer';
@@ -84,7 +91,7 @@ const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
     };
   }, [bot.id, registerRemoteHitbox, unregisterRemoteHitbox]);
 
-  useFrame(({ clock }, rawDelta) => {
+  useFrame(({ camera, clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const root = rootRef.current;
     if (!root) return;
@@ -121,6 +128,31 @@ const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
     }
     if (ringRef.current) {
       ringRef.current.rotation.z += dt * (isEnforcer ? 3.2 : 2.0);
+    }
+
+    // Hide floating nameplate whenever drone is occluded behind a wall/building
+    if (labelRef.current) {
+      camera.getWorldPosition(_camPos);
+      _losTarget.set(
+        root.position.x,
+        root.position.y + 1.25,
+        root.position.z
+      );
+      _losDir.subVectors(_losTarget, _camPos);
+      const dist = _losDir.length();
+      let occluded = dist > 55;
+      if (!occluded && dist > 0.6 && campusColliderRef.current) {
+        _losDir.divideScalar(dist);
+        const wallHit = campusColliderRef.current.raycast(
+          _camPos,
+          _losDir,
+          0.2,
+          dist - 0.55
+        );
+        if (wallHit) occluded = true;
+      }
+      labelRef.current.style.visibility = occluded ? 'hidden' : 'visible';
+      labelRef.current.style.opacity = occluded ? '0' : '1';
     }
   });
 
@@ -175,9 +207,12 @@ const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
           />
         </mesh>
 
-        {/* Floating Drone Health Bar */}
+        {/* Floating Drone Health Bar (hidden when behind walls) */}
         <Html position={[0, 0.85, 0]} center distanceFactor={26} occlude={false}>
-          <div className="px-2 py-0.5 rounded bg-slate-950/85 border border-slate-700/80 text-[9px] font-bold text-white whitespace-nowrap pointer-events-none">
+          <div
+            ref={labelRef}
+            className="px-2 py-0.5 rounded bg-slate-950/85 border border-slate-700/80 text-[9px] font-bold text-white whitespace-nowrap pointer-events-none"
+          >
             <div className="text-center tracking-wider text-rose-300">
               {isEnforcer ? 'ENFORCER' : 'DRONE'}
             </div>
@@ -196,6 +231,7 @@ const DroneAvatar: React.FC<DroneAvatarProps> = ({ bot, isOffline }) => {
 
 export const InvasionSystem: React.FC = () => {
   const {
+    campusColliderRef,
     matchPhase,
     matchSnapshot,
     networkStatus,
@@ -371,6 +407,35 @@ export const InvasionSystem: React.FC = () => {
       offlinePlayersScratch[0].position[2] = t.position[2];
       offlinePlayersScratch[0].isAlive = playerStats.isAlive;
 
+      const worldOcclusionFn = campusColliderRef.current
+        ? (
+            ax: number,
+            ay: number,
+            az: number,
+            bx: number,
+            by: number,
+            bz: number,
+            pad = 0
+          ) => {
+            const collider = campusColliderRef.current;
+            if (!collider) return false;
+            _occOrigin.set(ax, ay, az);
+            _occDir.set(bx - ax, by - ay, bz - az);
+            const dist = _occDir.length();
+            if (dist < 1e-5) {
+              return false;
+            }
+            _occDir.divideScalar(dist);
+            const hit = collider.raycast(
+              _occOrigin,
+              _occDir,
+              0.01,
+              dist + pad
+            );
+            return hit !== null;
+          }
+        : null;
+
       const simResult = stepInvasionSimulation(
         inv,
         dt,
@@ -378,8 +443,19 @@ export const InvasionSystem: React.FC = () => {
         offlinePlayersScratch,
         ARENA_SPAWN_POINTS,
         ARENA_BOUNDS,
-        obstacles
+        obstacles,
+        worldOcclusionFn
       );
+
+      if (campusColliderRef.current) {
+        for (let bi = 0; bi < inv.bots.length; bi++) {
+          inv.bots[bi].position = campusColliderRef.current.resolveHorizontalCircle(
+            inv.bots[bi].position,
+            0.94,
+            1.05
+          );
+        }
+      }
 
       for (let h = 0; h < simResult.playerHits.length; h++) {
         const hit = simResult.playerHits[h];

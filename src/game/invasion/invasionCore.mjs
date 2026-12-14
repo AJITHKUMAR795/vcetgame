@@ -7,22 +7,39 @@ export const BOT_BODY_DAMAGE = 25;
 export const BOT_CRIT_DAMAGE = 50;
 export const WAVE_INTERMISSION_MS = 3500;
 
-function addRotatedWall(obstacles, id, cx, cz, lx, lz, w, l, height, rotY, kind) {
-  const cosFwd = Math.cos(rotY);
-  const sinFwd = Math.sin(rotY);
-  const wx = cx + (lx * cosFwd - lz * sinFwd);
-  const wz = cz + (lx * sinFwd + lz * cosFwd);
+function addRotatedWall(
+  obstacles,
+  id,
+  cx,
+  cz,
+  lx,
+  lz,
+  w,
+  l,
+  height,
+  rotY,
+  kind,
+  minY = 0
+) {
+  // Exact Three.js Euler(0, rotY, 0) local->world transform:
+  // wx = cx + lx * cos(rotY) + lz * sin(rotY)
+  // wz = cz - lx * sin(rotY) + lz * cos(rotY)
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const wx = cx + (lx * cos + lz * sin);
+  const wz = cz + (-lx * sin + lz * cos);
   obstacles.push({
     id,
     cx: wx,
     cz: wz,
     hw: w / 2,
     hl: l / 2,
+    minY,
     height,
-    cos: Math.cos(-rotY),
-    sin: Math.sin(-rotY),
-    cosFwd,
-    sinFwd,
+    cos,
+    sin,
+    cosFwd: cos,
+    sinFwd: sin,
     kind,
   });
 }
@@ -39,18 +56,37 @@ function addWallWithDoorway(
   doorWidth,
   height,
   rotY,
-  alongZ
+  alongZ,
+  doorHeight = 3.35
 ) {
   const segLen = (totalLen - doorWidth) / 2;
   if (segLen <= 0.3) return;
   const offset = doorWidth / 2 + segLen / 2;
 
   if (alongZ) {
-    addRotatedWall(obstacles, `${idPrefix}-a`, cx, cz, lx, lz - offset, thickness, segLen, height, rotY, 'building');
-    addRotatedWall(obstacles, `${idPrefix}-b`, cx, cz, lx, lz + offset, thickness, segLen, height, rotY, 'building');
+    addRotatedWall(obstacles, `${idPrefix}-a`, cx, cz, lx, lz - offset, thickness, segLen, height, rotY, 'building', 0);
+    addRotatedWall(obstacles, `${idPrefix}-b`, cx, cz, lx, lz + offset, thickness, segLen, height, rotY, 'building', 0);
   } else {
-    addRotatedWall(obstacles, `${idPrefix}-a`, cx, cz, lx - offset, lz, segLen, thickness, height, rotY, 'building');
-    addRotatedWall(obstacles, `${idPrefix}-b`, cx, cz, lx + offset, lz, segLen, thickness, height, rotY, 'building');
+    addRotatedWall(obstacles, `${idPrefix}-a`, cx, cz, lx - offset, lz, segLen, thickness, height, rotY, 'building', 0);
+    addRotatedWall(obstacles, `${idPrefix}-b`, cx, cz, lx + offset, lz, segLen, thickness, height, rotY, 'building', 0);
+  }
+
+  // Solid wall lintel above doorway so elevated sightlines & bolts cannot pass above the door opening
+  if (height > doorHeight + 0.15) {
+    addRotatedWall(
+      obstacles,
+      `${idPrefix}-lintel`,
+      cx,
+      cz,
+      lx,
+      lz,
+      alongZ ? thickness : doorWidth,
+      alongZ ? doorWidth : thickness,
+      height,
+      rotY,
+      'building',
+      doorHeight
+    );
   }
 }
 
@@ -77,23 +113,50 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
     const h = b.dimensions.height || 10;
 
     if (b.id === 'vcet-main-block' || b.id === 'vcet-girls-hostel') {
-      const W = b.id === 'vcet-main-block' ? 68 : 54;
-      const L = b.id === 'vcet-main-block' ? 74 : 58;
-      const cw = b.id === 'vcet-main-block' ? 28 : 22;
-      const cl = b.id === 'vcet-main-block' ? 34 : 26;
+      const isMain = b.id === 'vcet-main-block';
+      const W = isMain ? 68 : 54;
+      const L = isMain ? 74 : 58;
+      const cw = isMain ? 28 : 22;
+      const cl = isMain ? 34 : 26;
+      const wingEW = (W - cw) / 2;
+      const wingNS = (L - cl) / 2;
       const t = 0.8;
 
-      // Outer walls with doorway openings
-      addWallWithDoorway(obstacles, `${b.id}-os`, cx, cz, 0, L / 2 - 0.3, W, t, 5.4, h, rotY, false);
-      addWallWithDoorway(obstacles, `${b.id}-on`, cx, cz, 0, -(L / 2 - 0.3), W, t, 4.8, h, rotY, false);
-      addWallWithDoorway(obstacles, `${b.id}-ow`, cx, cz, -(W / 2 - 0.3), 0, L, t, 4.6, h, rotY, true);
-      addWallWithDoorway(obstacles, `${b.id}-oe`, cx, cz, W / 2 - 0.3, 0, L, t, 5.4, h, rotY, true);
+      // Outer walls with doorway openings + upper lintels
+      addWallWithDoorway(obstacles, `${b.id}-os`, cx, cz, 0, L / 2 - 0.3, W, t, 5.4, h, rotY, false, 3.4);
+      addWallWithDoorway(obstacles, `${b.id}-on`, cx, cz, 0, -(L / 2 - 0.3), W, t, 4.8, h, rotY, false, 3.4);
+      addWallWithDoorway(obstacles, `${b.id}-ow`, cx, cz, -(W / 2 - 0.3), 0, L, t, 4.6, h, rotY, true, 3.4);
+      addWallWithDoorway(obstacles, `${b.id}-oe`, cx, cz, W / 2 - 0.3, 0, L, t, 5.4, h, rotY, true, 3.4);
 
       // Inner courtyard walls with wide courtyard archways
-      addWallWithDoorway(obstacles, `${b.id}-is`, cx, cz, 0, cl / 2 + 0.3, cw, t, 5.6, 3.6, rotY, false);
-      addWallWithDoorway(obstacles, `${b.id}-in`, cx, cz, 0, -(cl / 2 + 0.3), cw, t, 5.6, 3.6, rotY, false);
-      addWallWithDoorway(obstacles, `${b.id}-iw`, cx, cz, -(cw / 2 + 0.3), 0, cl, t, 5.6, 3.6, rotY, true);
-      addWallWithDoorway(obstacles, `${b.id}-ie`, cx, cz, cw / 2 + 0.3, 0, cl, t, 5.6, 3.6, rotY, true);
+      addWallWithDoorway(obstacles, `${b.id}-is`, cx, cz, 0, cl / 2 + 0.3, cw, t, 5.6, 3.6, rotY, false, 3.3);
+      addWallWithDoorway(obstacles, `${b.id}-in`, cx, cz, 0, -(cl / 2 + 0.3), cw, t, 5.6, 3.6, rotY, false, 3.3);
+      addWallWithDoorway(obstacles, `${b.id}-iw`, cx, cz, -(cw / 2 + 0.3), 0, cl, t, 5.6, 3.6, rotY, true, 3.3);
+      addWallWithDoorway(obstacles, `${b.id}-ie`, cx, cz, cw / 2 + 0.3, 0, cl, t, 5.6, 3.6, rotY, true, 3.3);
+
+      // Upper courtyard parapets + upper solid shell (keeps upper floors occluded from courtyard)
+      const walkH = isMain ? 10.5 : 7.0;
+      addRotatedWall(obstacles, `${b.id}-upper-s`, cx, cz, 0, L / 2 - wingNS / 2, W, wingNS, h, rotY, 'building', walkH);
+      addRotatedWall(obstacles, `${b.id}-upper-n`, cx, cz, 0, -(L / 2 - wingNS / 2), W, wingNS, h, rotY, 'building', walkH);
+      addRotatedWall(obstacles, `${b.id}-upper-w`, cx, cz, -(W / 2 - wingEW / 2), 0, wingEW, cl, h, rotY, 'building', walkH);
+      addRotatedWall(obstacles, `${b.id}-upper-e`, cx, cz, W / 2 - wingEW / 2, 0, wingEW, cl, h, rotY, 'building', walkH);
+
+      // Floor 1 (and Floor 2 for Main Block) slabs so ground bots cannot see/shoot through ceilings
+      const floorHeights = isMain ? [3.5, 7.0] : [3.5];
+      for (const fy of floorHeights) {
+        addRotatedWall(obstacles, `${b.id}-f${fy}-s`, cx, cz, 0, L / 2 - wingNS / 2, W - 0.8, wingNS - 0.6, fy + 0.14, rotY, 'building', fy - 0.14);
+        addRotatedWall(obstacles, `${b.id}-f${fy}-n`, cx, cz, 0, -(L / 2 - wingNS / 2), W - 0.8, wingNS - 0.6, fy + 0.14, rotY, 'building', fy - 0.14);
+        addRotatedWall(obstacles, `${b.id}-f${fy}-w`, cx, cz, -(W / 2 - wingEW / 2), 0, wingEW - 0.4, cl + 1.0, fy + 0.14, rotY, 'building', fy - 0.14);
+        addRotatedWall(obstacles, `${b.id}-f${fy}-e`, cx, cz, W / 2 - wingEW / 2, 0, wingEW - 0.4, cl + 1.0, fy + 0.14, rotY, 'building', fy - 0.14);
+      }
+
+      if (isMain) {
+        // Interior partition walls in North/South wings
+        addWallWithDoorway(obstacles, `${b.id}-p1`, cx, cz, -14, 27, 19, 0.4, 4.2, walkH, rotY, true, 2.9);
+        addWallWithDoorway(obstacles, `${b.id}-p2`, cx, cz, 14, 27, 19, 0.4, 4.2, walkH, rotY, true, 2.9);
+        addWallWithDoorway(obstacles, `${b.id}-p3`, cx, cz, -14, -27, 19, 0.4, 4.2, walkH, rotY, true, 2.9);
+        addWallWithDoorway(obstacles, `${b.id}-p4`, cx, cz, 14, -27, 19, 0.4, 4.2, walkH, rotY, true, 2.9);
+      }
       continue;
     }
 
@@ -110,20 +173,23 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
     ]);
 
     if (enterableIds.has(b.id)) {
-      const W = b.dimensions.outerWidth || 32;
-      const L = b.dimensions.outerLength || 18;
+      const W = b.id === 'vcet-it-park' ? 46 : b.dimensions.outerWidth || 32;
+      const L = b.id === 'vcet-it-park' ? 26 : b.dimensions.outerLength || 18;
       const t = 0.75;
       const dw = b.id === 'vet-arts-science' ? 6.0 : 4.8;
-      addWallWithDoorway(obstacles, `${b.id}-s`, cx, cz, 0, L / 2 - 0.3, W, t, dw, h, rotY, false);
-      addWallWithDoorway(obstacles, `${b.id}-n`, cx, cz, 0, -(L / 2 - 0.3), W, t, dw, h, rotY, false);
-      addWallWithDoorway(obstacles, `${b.id}-w`, cx, cz, -(W / 2 - 0.3), 0, L, t, dw, h, rotY, true);
-      addWallWithDoorway(obstacles, `${b.id}-e`, cx, cz, W / 2 - 0.3, 0, L, t, dw, h, rotY, true);
+      addWallWithDoorway(obstacles, `${b.id}-s`, cx, cz, 0, L / 2 - 0.3, W, t, dw, h, rotY, false, 3.2);
+      addWallWithDoorway(obstacles, `${b.id}-n`, cx, cz, 0, -(L / 2 - 0.3), W, t, dw, h, rotY, false, 3.2);
+      addWallWithDoorway(obstacles, `${b.id}-w`, cx, cz, -(W / 2 - 0.3), 0, L, t, dw, h, rotY, true, 3.2);
+      addWallWithDoorway(obstacles, `${b.id}-e`, cx, cz, W / 2 - 0.3, 0, L, t, dw, h, rotY, true, 3.2);
+      if (h > 7.2) {
+        addRotatedWall(obstacles, `${b.id}-floor1`, cx, cz, 0, 0, W - 0.6, L - 0.6, 3.62, rotY, 'building', 3.38);
+      }
       continue;
     }
 
     const hw = (b.dimensions.outerWidth || 20) / 2 + 0.6;
     const hl = (b.dimensions.outerLength || 20) / 2 + 0.6;
-    addRotatedWall(obstacles, b.id, cx, cz, 0, 0, hw * 2, hl * 2, h, rotY, 'building');
+    addRotatedWall(obstacles, b.id, cx, cz, 0, 0, hw * 2, hl * 2, h, rotY, 'building', 0);
   }
 
   for (const p of coverProps) {
@@ -137,18 +203,20 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       p.position[2],
       0,
       0,
-      size[0] + 0.6,
-      size[2] + 0.6,
-      size[1] || 1.5,
+      size[0] + 0.4,
+      size[2] + 0.4,
+      (p.position[1] || 0) + (size[1] || 1.5),
       rotY,
-      'cover'
+      'cover',
+      p.position[1] || 0
     );
   }
 
   return obstacles;
 }
 
-export function pointInsideObstacle(x, z, obs, pad = 0) {
+export function pointInsideObstacle(x, z, obs, pad = 0, y = 1.0) {
+  if ((obs.minY || 0) > y + 0.85 || obs.height < y - 0.5) return false;
   const dx = x - obs.cx;
   const dz = z - obs.cz;
   const lx = dx * obs.cos - dz * obs.sin;
@@ -159,9 +227,12 @@ export function pointInsideObstacle(x, z, obs, pad = 0) {
 export function resolveCircleAgainstObstacles(pos, radius, obstacles) {
   let x = pos[0];
   let z = pos[2];
+  const y = pos[1] || 0;
 
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
+    if ((obs.minY || 0) > y + 1.75 || obs.height < y) continue;
+
     const dx = x - obs.cx;
     const dz = z - obs.cz;
     const lx = dx * obs.cos - dz * obs.sin;
@@ -193,8 +264,8 @@ export function resolveCircleAgainstObstacles(pos, radius, obstacles) {
         }
       }
 
-      const wx = pushLx * obs.cosFwd - pushLz * obs.sinFwd;
-      const wz = pushLx * obs.sinFwd + pushLz * obs.cosFwd;
+      const wx = pushLx * obs.cosFwd + pushLz * obs.sinFwd;
+      const wz = -pushLx * obs.sinFwd + pushLz * obs.cosFwd;
       x += wx;
       z += wz;
     }
@@ -204,29 +275,89 @@ export function resolveCircleAgainstObstacles(pos, radius, obstacles) {
 }
 
 /**
- * Segment-vs-OBB check on XZ plane for LOS & bolt occlusion.
+ * Exact analytic 3D segment-vs-OBB slab intersection test (tunnel-proof at any step size).
  */
-export function segmentHitsObstacle(ax, ay, az, bx, by, bz, obstacles) {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const dist = Math.hypot(dx, dz);
-  if (dist < 0.1) return false;
+export function segmentHitsObstacle(ax, ay, az, bx, by, bz, obstacles, pad = 0) {
+  const day = by - ay;
 
-  const steps = Math.max(2, Math.min(48, Math.ceil(dist / 1.2)));
-  for (let s = 1; s < steps; s++) {
-    const t = s / steps;
-    const px = ax + dx * t;
-    const py = ay + (by - ay) * t;
-    const pz = az + dz * t;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    const minY = (obs.minY || 0) - pad;
+    const maxY = obs.height + pad;
 
-    for (let i = 0; i < obstacles.length; i++) {
-      const obs = obstacles[i];
-      if (py > obs.height + 0.1) continue;
-      if (pointInsideObstacle(px, pz, obs, 0)) {
-        return true;
+    let tMin = 0;
+    let tMax = 1;
+
+    // 1. Y slab
+    if (Math.abs(day) < 1e-8) {
+      if (ay < minY || ay > maxY) continue;
+    } else {
+      const invY = 1 / day;
+      let ty1 = (minY - ay) * invY;
+      let ty2 = (maxY - ay) * invY;
+      if (ty1 > ty2) {
+        const tmp = ty1;
+        ty1 = ty2;
+        ty2 = tmp;
       }
+      tMin = Math.max(tMin, ty1);
+      tMax = Math.min(tMax, ty2);
+      if (tMin > tMax) continue;
     }
+
+    // Transform segment endpoints into OBB local XZ space
+    const adx = ax - obs.cx;
+    const adz = az - obs.cz;
+    const alx = adx * obs.cos - adz * obs.sin;
+    const alz = adx * obs.sin + adz * obs.cos;
+
+    const bdx = bx - obs.cx;
+    const bdz = bz - obs.cz;
+    const blx = bdx * obs.cos - bdz * obs.sin;
+    const blz = bdx * obs.sin + bdz * obs.cos;
+
+    const dlx = blx - alx;
+    const dlz = blz - alz;
+    const hw = obs.hw + pad;
+    const hl = obs.hl + pad;
+
+    // 2. Local X slab
+    if (Math.abs(dlx) < 1e-8) {
+      if (alx < -hw || alx > hw) continue;
+    } else {
+      const invX = 1 / dlx;
+      let tx1 = (-hw - alx) * invX;
+      let tx2 = (hw - alx) * invX;
+      if (tx1 > tx2) {
+        const tmp = tx1;
+        tx1 = tx2;
+        tx2 = tmp;
+      }
+      tMin = Math.max(tMin, tx1);
+      tMax = Math.min(tMax, tx2);
+      if (tMin > tMax) continue;
+    }
+
+    // 3. Local Z slab
+    if (Math.abs(dlz) < 1e-8) {
+      if (alz < -hl || alz > hl) continue;
+    } else {
+      const invZ = 1 / dlz;
+      let tz1 = (-hl - alz) * invZ;
+      let tz2 = (hl - alz) * invZ;
+      if (tz1 > tz2) {
+        const tmp = tz1;
+        tz1 = tz2;
+        tz2 = tmp;
+      }
+      tMin = Math.max(tMin, tz1);
+      tMax = Math.min(tMax, tz2);
+      if (tMin > tMax) continue;
+    }
+
+    return true;
   }
+
   return false;
 }
 
@@ -358,10 +489,14 @@ export function stepInvasionSimulation(
   players,
   spawnPoints,
   arenaBounds,
-  obstacles
+  obstacles,
+  worldOcclusionFn = null
 ) {
   const playerHits = [];
   const alivePlayers = players.filter((p) => p.isAlive);
+  const isBlocked = (ax, ay, az, bx, by, bz, pad = 0) =>
+    segmentHitsObstacle(ax, ay, az, bx, by, bz, obstacles, pad) ||
+    Boolean(worldOcclusionFn && worldOcclusionFn(ax, ay, az, bx, by, bz, pad));
 
   // 1. Update AI bots
   for (let i = 0; i < state.bots.length; i++) {
@@ -380,14 +515,14 @@ export function stepInvasionSimulation(
       );
       if (d > 62) continue;
 
-      const los = !segmentHitsObstacle(
+      const los = !isBlocked(
         bot.position[0],
         bot.position[1] + 1.3,
         bot.position[2],
         pl.position[0],
         pl.position[1] + 1.2,
         pl.position[2],
-        obstacles
+        0.04
       );
 
       if (los && (!targetHasLos || d < targetDist)) {
@@ -425,33 +560,55 @@ export function stepInvasionSimulation(
       }
 
       if (nowMs - bot.lastFiredAt >= bot.fireCooldownMs) {
-        bot.lastFiredAt = nowMs;
         const origin = [
-          bot.position[0] + nx * 0.7,
+          bot.position[0] + nx * 0.65,
           bot.position[1] + 1.28,
-          bot.position[2] + nz * 0.7,
+          bot.position[2] + nz * 0.65,
         ];
-        const aimY = target.position[1] + 1.1 - origin[1];
-        const aimDist = Math.max(0.1, Math.hypot(dx, aimY, dz));
-        const spread = 0.065;
-        const vx =
-          (dx / aimDist + (Math.random() - 0.5) * spread) * bot.boltSpeed;
-        const vy =
-          (aimY / aimDist + (Math.random() - 0.5) * spread * 0.35) *
-          bot.boltSpeed;
-        const vz =
-          (dz / aimDist + (Math.random() - 0.5) * spread) * bot.boltSpeed;
+        const muzzleClear =
+          !isBlocked(
+            bot.position[0],
+            origin[1],
+            bot.position[2],
+            origin[0],
+            origin[1],
+            origin[2],
+            0.16
+          ) &&
+          !isBlocked(
+            origin[0],
+            origin[1],
+            origin[2],
+            target.position[0],
+            target.position[1] + 1.1,
+            target.position[2],
+            0.16
+          );
 
-        state.bolts.push({
-          id: `bolt-${state.nextBoltSeq++}`,
-          botId: bot.id,
-          position: origin,
-          velocity: [vx, vy, vz],
-          damage: bot.boltDamage,
-          tier: bot.tier,
-          ageMs: 0,
-          maxAgeMs: 4200,
-        });
+        if (muzzleClear) {
+          bot.lastFiredAt = nowMs;
+          const aimY = target.position[1] + 1.1 - origin[1];
+          const aimDist = Math.max(0.1, Math.hypot(dx, aimY, dz));
+          const spread = 0.065;
+          const vx =
+            (dx / aimDist + (Math.random() - 0.5) * spread) * bot.boltSpeed;
+          const vy =
+            (aimY / aimDist + (Math.random() - 0.5) * spread * 0.35) *
+            bot.boltSpeed;
+          const vz =
+            (dz / aimDist + (Math.random() - 0.5) * spread) * bot.boltSpeed;
+
+          state.bolts.push({
+            id: `bolt-${state.nextBoltSeq++}`,
+            botId: bot.id,
+            position: origin,
+            velocity: [vx, vy, vz],
+            damage: bot.boltDamage,
+            tier: bot.tier,
+            ageMs: 0,
+            maxAgeMs: 4200,
+          });
+        }
       }
     } else {
       bot.mode = 'patrol';
@@ -479,7 +636,7 @@ export function stepInvasionSimulation(
 
       let blocked = false;
       for (let o = 0; o < obstacles.length; o++) {
-        if (pointInsideObstacle(nextX, nextZ, obstacles[o], 0.75)) {
+        if (pointInsideObstacle(nextX, nextZ, obstacles[o], 0.95, 1.0)) {
           blocked = true;
           break;
         }
@@ -502,19 +659,25 @@ export function stepInvasionSimulation(
 
       bot.position = resolveCircleAgainstObstacles(
         [nextX, 0.05, nextZ],
-        0.75,
+        0.95,
         obstacles
       );
     }
+  }
 
+  // Bot-to-bot separation, followed by wall re-clamping so bots never push each other into walls
+  for (let i = 0; i < state.bots.length; i++) {
+    const bot = state.bots[i];
+    if (bot.health <= 0) continue;
     for (let k = i + 1; k < state.bots.length; k++) {
       const other = state.bots[k];
+      if (other.health <= 0) continue;
       const sdx = bot.position[0] - other.position[0];
       const sdz = bot.position[2] - other.position[2];
       const sDistSq = sdx * sdx + sdz * sdz;
-      if (sDistSq > 1e-5 && sDistSq < 2.25) {
+      if (sDistSq > 1e-5 && sDistSq < 2.56) {
         const sDist = Math.sqrt(sDistSq);
-        const push = (1.5 - sDist) * 0.5;
+        const push = (1.6 - sDist) * 0.5;
         const px = (sdx / sDist) * push;
         const pz = (sdz / sDist) * push;
         bot.position[0] += px;
@@ -523,9 +686,10 @@ export function stepInvasionSimulation(
         other.position[2] -= pz;
       }
     }
+    bot.position = resolveCircleAgainstObstacles(bot.position, 0.95, obstacles);
   }
 
-  // 2. Advance energy bolts and check 3D capsule segment intersections
+  // 2. Advance energy bolts and check 3D wall + capsule intersections
   const nextBolts = [];
   for (let i = 0; i < state.bolts.length; i++) {
     const bolt = state.bolts[i];
@@ -550,7 +714,7 @@ export function stepInvasionSimulation(
       continue;
     }
 
-    if (segmentHitsObstacle(prevX, prevY, prevZ, nx, ny, nz, obstacles)) {
+    if (isBlocked(prevX, prevY, prevZ, nx, ny, nz, 0.18)) {
       continue;
     }
 

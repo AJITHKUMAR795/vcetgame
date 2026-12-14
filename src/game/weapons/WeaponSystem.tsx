@@ -138,6 +138,7 @@ export const WeaponSystem: React.FC = () => {
 
   // Animation & input state
   const isMouseDownRef = useRef(false);
+  const isFireKeyDownRef = useRef(false);
   const recoilZRef = useRef(0);
   const recoilPitchRef = useRef(0);
   const recoilRollRef = useRef(0);
@@ -515,37 +516,86 @@ export const WeaponSystem: React.FC = () => {
     spawnTracer,
   ]);
 
-  // Pointer input listeners (earliest raw click response + hold auto-fire)
+  // Pointer, mouse & keyboard fire listeners (supports moving+shooting on both mouse and laptop trackpads)
   useEffect(() => {
-    const handlePointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
+    const startMouseFire = () => {
       if (document.pointerLockElement !== gl.domElement) return;
       isMouseDownRef.current = true;
       tryShoot();
     };
 
-    const handlePointerUp = (e: PointerEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      startMouseFire();
+    };
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      startMouseFire();
+    };
+
+    const handleButtonUp = (e: MouseEvent | PointerEvent) => {
       if (e.button === 0) {
         isMouseDownRef.current = false;
       }
     };
 
-    const resetMouse = () => {
+    const handlePointerMove = (e: MouseEvent | PointerEvent) => {
+      if (document.pointerLockElement !== gl.domElement) return;
+      if ((e.buttons & 1) === 1 && !isMouseDownRef.current) {
+        isMouseDownRef.current = true;
+        tryShoot();
+      } else if ((e.buttons & 1) === 0 && isMouseDownRef.current) {
+        isMouseDownRef.current = false;
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === 'KeyF') {
+        if (document.pointerLockElement !== gl.domElement) return;
+        isFireKeyDownRef.current = true;
+        if (!e.repeat) {
+          tryShoot();
+        }
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyF') {
+        isFireKeyDownRef.current = false;
+      }
+    };
+
+    const resetInputs = () => {
       isMouseDownRef.current = false;
+      isFireKeyDownRef.current = false;
     };
 
     window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', resetMouse);
-    window.addEventListener('blur', resetMouse);
-    document.addEventListener('pointerlockchange', resetMouse);
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('pointerup', handleButtonUp);
+    window.addEventListener('mouseup', handleButtonUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('mousemove', handlePointerMove);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', resetInputs);
+    document.addEventListener('pointerlockchange', resetInputs);
 
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', resetMouse);
-      window.removeEventListener('blur', resetMouse);
-      document.removeEventListener('pointerlockchange', resetMouse);
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('pointerup', handleButtonUp);
+      window.removeEventListener('mouseup', handleButtonUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('mousemove', handlePointerMove);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', resetInputs);
+      document.removeEventListener('pointerlockchange', resetInputs);
     };
   }, [gl, tryShoot]);
 
@@ -554,9 +604,9 @@ export const WeaponSystem: React.FC = () => {
     const liveStats = playerStatsRef.current;
     const liveWeapon = WEAPONS[liveStats.activeWeaponId];
 
-    // 1. Hold-to-auto-fire
+    // 1. Hold-to-auto-fire (mouse button OR secondary F key)
     if (
-      isMouseDownRef.current &&
+      (isMouseDownRef.current || isFireKeyDownRef.current) &&
       liveWeapon.isAutomatic &&
       document.pointerLockElement === gl.domElement
     ) {

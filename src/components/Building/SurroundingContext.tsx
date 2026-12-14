@@ -3,7 +3,13 @@
 import React from 'react';
 import { Html } from '@react-three/drei';
 
-export const SurroundingContext: React.FC = () => {
+interface SurroundingContextProps {
+  showLabels?: boolean;
+}
+
+export const SurroundingContext: React.FC<SurroundingContextProps> = ({
+  showLabels = true,
+}) => {
   return (
     <group>
       {/* 1. Vellalar College For Women (East Neighbor with elongated academic blocks) */}
@@ -12,11 +18,13 @@ export const SurroundingContext: React.FC = () => {
           <boxGeometry args={[65, 14, 130]} />
           <meshStandardMaterial color="#475569" transparent opacity={0.3} roughness={0.9} />
         </mesh>
-        <Html position={[0, 20, 0]} center distanceFactor={115}>
-          <div className="px-2.5 py-1 rounded-full bg-slate-900/80 border border-slate-700 text-[10px] text-slate-400 font-medium whitespace-nowrap pointer-events-none">
-            Vellalar College For Women (Neighbor Context)
-          </div>
-        </Html>
+        {showLabels && (
+          <Html position={[0, 20, 0]} center distanceFactor={115}>
+            <div className="px-2.5 py-1 rounded-full bg-slate-900/80 border border-slate-700 text-[10px] text-slate-400 font-medium whitespace-nowrap pointer-events-none">
+              Vellalar College For Women (Neighbor Context)
+            </div>
+          </Html>
+        )}
       </group>
 
       {/* 3. Bharathi Vidya Bhavan Hr. Mat. School (North-East Neighbor) */}
@@ -25,11 +33,13 @@ export const SurroundingContext: React.FC = () => {
           <boxGeometry args={[85, 12, 55]} />
           <meshStandardMaterial color="#475569" transparent opacity={0.3} roughness={0.9} />
         </mesh>
-        <Html position={[0, 16, 0]} center distanceFactor={115}>
-          <div className="px-2.5 py-1 rounded-full bg-slate-900/80 border border-slate-700 text-[10px] text-slate-400 font-medium whitespace-nowrap pointer-events-none">
-            Bharathi Vidya Bhavan Hr. Mat. School (Neighbor Context)
-          </div>
-        </Html>
+        {showLabels && (
+          <Html position={[0, 16, 0]} center distanceFactor={115}>
+            <div className="px-2.5 py-1 rounded-full bg-slate-900/80 border border-slate-700 text-[10px] text-slate-400 font-medium whitespace-nowrap pointer-events-none">
+              Bharathi Vidya Bhavan Hr. Mat. School (Neighbor Context)
+            </div>
+          </Html>
+        )}
       </group>
     </group>
   );

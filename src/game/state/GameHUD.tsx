@@ -270,7 +270,7 @@ const WeaponAmmoHUD: React.FC = () => {
                   EMPTY • PRESS [R] TO RELOAD
                 </span>
               ) : (
-                <span>[R] Reload • [LMB] Fire</span>
+                <span>[R] Reload • [LMB / F] Fire</span>
               )}
             </div>
           </div>
@@ -774,7 +774,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     Move
                   </div>
                   <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB</kbd>{' '}
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB / F</kbd>{' '}
                     Shoot (Hold Auto)
                   </div>
                   <div>

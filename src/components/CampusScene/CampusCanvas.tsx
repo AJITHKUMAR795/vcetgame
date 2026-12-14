@@ -104,7 +104,7 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
             />
 
             {/* Simplified Surrounding Institutions (VCW, BVB) */}
-            <SurroundingContext />
+            <SurroundingContext showLabels={isExplorer} />
 
             {/* Campus Buildings */}
             {buildings.map((b) => (

@@ -113,6 +113,60 @@ export class CampusCollider {
   }
 
   /**
+   * Push a horizontal bot circle at chest height cleanly out of all static walls,
+   * interior partitions, pillars, and cover props so bots never clip into walls.
+   */
+  resolveHorizontalCircle(
+    pos: [number, number, number],
+    radius = 0.92,
+    probeHeight = 1.05
+  ): [number, number, number] {
+    _capsulePoint.set(pos[0], pos[1] + probeHeight, pos[2]);
+
+    for (let iter = 0; iter < 2; iter++) {
+      _box.makeEmpty();
+      _box.expandByPoint(_capsulePoint);
+      _box.expandByScalar(radius + 0.05);
+
+      this.bvh.shapecast({
+        intersectsBounds: (box) => box.intersectsBox(_box),
+        intersectsTriangle: (tri: ExtendedTriangle) => {
+          tri.closestPointToPoint(_capsulePoint, _triPoint);
+          const distSq = _capsulePoint.distanceToSquared(_triPoint);
+          if (distSq >= radius * radius) return false;
+
+          const dist = Math.sqrt(distSq);
+          if (dist < 1e-6) {
+            tri.getNormal(_normal);
+            _pushDir.copy(_normal);
+          } else {
+            _pushDir.subVectors(_capsulePoint, _triPoint).divideScalar(dist);
+          }
+
+          // Ignore flat floor/ceiling hits; only push out of walls/obstacles
+          if (Math.abs(_pushDir.y) > 0.6) return false;
+
+          _pushDir.y = 0;
+          const lenSq = _pushDir.lengthSq();
+          if (lenSq > 1e-6) {
+            _pushDir.divideScalar(Math.sqrt(lenSq));
+            const depth = radius - dist;
+            _capsulePoint.x += _pushDir.x * depth;
+            _capsulePoint.z += _pushDir.z * depth;
+
+            _box.makeEmpty();
+            _box.expandByPoint(_capsulePoint);
+            _box.expandByScalar(radius + 0.05);
+          }
+          return false;
+        },
+      });
+    }
+
+    return [_capsulePoint.x, pos[1], _capsulePoint.z];
+  }
+
+  /**
    * Resolve capsule collisions against the static campus BVH.
    * Mutates `segment` (bottom sphere center -> top sphere center) and `velocity`.
    */
