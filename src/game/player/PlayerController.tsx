@@ -252,44 +252,66 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     // 4. Gravity
     velocityVec.current.y -= PLAYER_PHYSICS.gravity * dt;
 
-    // 5. Integrate capsule segment + resolve BVH static world collisions
+    // 5. Sub-stepped capsule integration (<= 0.12m/step prevents sprinting through thin walls)
     const radius = PLAYER_PHYSICS.playerRadius;
     const height = PLAYER_PHYSICS.playerHeight;
-    const stepDx = velocityVec.current.x * dt;
-    const stepDy = velocityVec.current.y * dt;
-    const stepDz = velocityVec.current.z * dt;
-
-    const nextFeetY = t.feetY + stepDy;
-    const nextX = t.position[0] + stepDx;
-    const nextZ = t.position[2] + stepDz;
-
-    capsuleSegment.current.start.set(nextX, nextFeetY + radius, nextZ);
-    capsuleSegment.current.end.set(nextX, nextFeetY + height - radius, nextZ);
+    const totalDx = velocityVec.current.x * dt;
+    const totalDy = velocityVec.current.y * dt;
+    const totalDz = velocityVec.current.z * dt;
+    const horizDist = Math.hypot(totalDx, totalDz);
+    const subSteps = Math.max(
+      1,
+      Math.min(
+        8,
+        Math.ceil(Math.max(horizDist / 0.12, Math.abs(totalDy) / 0.25))
+      )
+    );
+    const subDt = dt / subSteps;
 
     const wasGrounded = t.isGrounded;
     const preLandingVelY = velocityVec.current.y;
 
     let resolvedGrounded = false;
-    let resolvedFeetY = nextFeetY;
+    let resolvedFeetY = t.feetY;
+    let curX = t.position[0];
+    let curZ = t.position[2];
 
-    if (campusColliderRef.current) {
-      const res = campusColliderRef.current.resolveCapsule(
-        capsuleSegment.current,
-        radius,
-        height,
-        velocityVec.current,
-        t.isGrounded,
-        justJumped,
-        stepDx,
-        stepDz,
-        PLAYER_PHYSICS.maxStepHeight
-      );
-      resolvedGrounded = res.grounded;
-      resolvedFeetY = res.feetY;
-    } else if (resolvedFeetY <= PLAYER_PHYSICS.groundY) {
-      resolvedFeetY = PLAYER_PHYSICS.groundY;
-      velocityVec.current.y = 0;
-      resolvedGrounded = true;
+    for (let s = 0; s < subSteps; s++) {
+      const stepDx = velocityVec.current.x * subDt;
+      const stepDy = velocityVec.current.y * subDt;
+      const stepDz = velocityVec.current.z * subDt;
+      const nextFeetY = resolvedFeetY + stepDy;
+      const nextX = curX + stepDx;
+      const nextZ = curZ + stepDz;
+
+      capsuleSegment.current.start.set(nextX, nextFeetY + radius, nextZ);
+      capsuleSegment.current.end.set(nextX, nextFeetY + height - radius, nextZ);
+
+      if (campusColliderRef.current) {
+        const res = campusColliderRef.current.resolveCapsule(
+          capsuleSegment.current,
+          radius,
+          height,
+          velocityVec.current,
+          s === 0 ? wasGrounded : resolvedGrounded,
+          s === 0 ? justJumped : false,
+          stepDx,
+          stepDz,
+          PLAYER_PHYSICS.maxStepHeight
+        );
+        resolvedGrounded = res.grounded;
+        resolvedFeetY = res.feetY;
+      } else {
+        resolvedFeetY = nextFeetY;
+        if (resolvedFeetY <= PLAYER_PHYSICS.groundY) {
+          resolvedFeetY = PLAYER_PHYSICS.groundY;
+          velocityVec.current.y = 0;
+          resolvedGrounded = true;
+        }
+      }
+
+      curX = capsuleSegment.current.start.x;
+      curZ = capsuleSegment.current.start.z;
     }
 
     // Apply realistic fall damage if dropping from upper building floors

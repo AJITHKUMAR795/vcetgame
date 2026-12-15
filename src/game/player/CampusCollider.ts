@@ -15,6 +15,7 @@ const _capsulePoint = new THREE.Vector3();
 const _pushDir = new THREE.Vector3();
 const _normal = new THREE.Vector3();
 const _probeSeg = new THREE.Line3();
+const _stepRayDir = new THREE.Vector3();
 
 export class CampusCollider {
   readonly geometry: THREE.BufferGeometry;
@@ -185,7 +186,70 @@ export class CampusCollider {
     let blockedHorizontally = false;
     const preStepFeetY = segment.start.y - radius;
 
-    const iterations = 3;
+    // 1. Swept centerline wall guard: prevents high-speed sprint steps from tunneling into/past thin walls
+    const stepLen = Math.hypot(desiredStepDx, desiredStepDz);
+    if (stepLen > 1e-5) {
+      const prevX = segment.start.x - desiredStepDx;
+      const prevZ = segment.start.z - desiredStepDz;
+      _stepRayDir.set(desiredStepDx / stepLen, 0, desiredStepDz / stepLen);
+
+      let earliestHitDist = Infinity;
+      let hitNx = 0;
+      let hitNz = 0;
+
+      const probeHeights = [maxStepHeight + 0.22, capsuleHeight - 0.25];
+      for (let p = 0; p < probeHeights.length; p++) {
+        _ray.origin.set(prevX, preStepFeetY + probeHeights[p], prevZ);
+        _ray.direction.copy(_stepRayDir);
+        const wallHit = this.bvh.raycastFirst(
+          _ray,
+          THREE.DoubleSide,
+          0,
+          stepLen + radius * 0.85
+        );
+        if (wallHit && wallHit.distance < earliestHitDist) {
+          const ny = wallHit.face ? Math.abs(wallHit.face.normal.y) : 0;
+          if (ny < 0.55) {
+            earliestHitDist = wallHit.distance;
+            if (wallHit.face?.normal) {
+              hitNx = wallHit.face.normal.x;
+              hitNz = wallHit.face.normal.z;
+            }
+          }
+        }
+      }
+
+      if (earliestHitDist < stepLen + radius * 0.75) {
+        const safeAdvance = Math.max(0, earliestHitDist - radius * 0.9);
+        const clampX = prevX + _stepRayDir.x * safeAdvance;
+        const clampZ = prevZ + _stepRayDir.z * safeAdvance;
+        segment.start.x = clampX;
+        segment.end.x = clampX;
+        segment.start.z = clampZ;
+        segment.end.z = clampZ;
+        blockedHorizontally = true;
+
+        // Slide horizontal velocity cleanly along wall normal
+        let nx = hitNx;
+        let nz = hitNz;
+        if (nx * desiredStepDx + nz * desiredStepDz > 0) {
+          nx = -nx;
+          nz = -nz;
+        }
+        const nLen = Math.hypot(nx, nz);
+        if (nLen > 1e-5) {
+          nx /= nLen;
+          nz /= nLen;
+          const vn = velocity.x * nx + velocity.z * nz;
+          if (vn < 0) {
+            velocity.x -= vn * nx;
+            velocity.z -= vn * nz;
+          }
+        }
+      }
+    }
+
+    const iterations = 4;
     for (let iter = 0; iter < iterations; iter++) {
       _box.makeEmpty();
       _box.expandByPoint(segment.start);
@@ -229,13 +293,19 @@ export class CampusCollider {
             segment.end.addScaledVector(_pushDir, depth);
             if (velocity.y > 0) velocity.y = 0;
           } else {
-            // Vertical wall / curb: keep push horizontal so player slides cleanly along walls
+            // Vertical wall / curb: push horizontally & clip inward sprint velocity to prevent clipping
             _pushDir.y = 0;
             const lenSq = _pushDir.lengthSq();
             if (lenSq > 1e-6) {
               _pushDir.divideScalar(Math.sqrt(lenSq));
               segment.start.addScaledVector(_pushDir, depth);
               segment.end.addScaledVector(_pushDir, depth);
+
+              const vn = velocity.x * _pushDir.x + velocity.z * _pushDir.z;
+              if (vn < 0) {
+                velocity.x -= vn * _pushDir.x;
+                velocity.z -= vn * _pushDir.z;
+              }
 
               if (_triPoint.y - preStepFeetY <= maxStepHeight) {
                 blockedHorizontally = true;
@@ -259,60 +329,81 @@ export class CampusCollider {
       blockedHorizontally &&
       wasGrounded &&
       !justJumped &&
-      (Math.abs(desiredStepDx) > 1e-5 || Math.abs(desiredStepDz) > 1e-5)
+      stepLen > 1e-5
     ) {
       const probeX = segment.start.x + desiredStepDx;
       const probeZ = segment.start.z + desiredStepDz;
-      _ray.origin.set(probeX, preStepFeetY + maxStepHeight + 0.08, probeZ);
-      _ray.direction.copy(_downDir);
 
-      const stepHit = this.bvh.raycastFirst(
+      // Never step-up through an upper solid wall at torso/head height
+      _stepRayDir.set(desiredStepDx / stepLen, 0, desiredStepDz / stepLen);
+      _ray.origin.set(
+        segment.start.x,
+        preStepFeetY + maxStepHeight + 0.25,
+        segment.start.z
+      );
+      _ray.direction.copy(_stepRayDir);
+      const upperWallBlock = this.bvh.raycastFirst(
         _ray,
         THREE.DoubleSide,
-        0.02,
-        maxStepHeight + 0.1
+        0,
+        stepLen + radius * 0.7
       );
+      const hasUpperWall =
+        upperWallBlock !== null &&
+        (upperWallBlock.face ? Math.abs(upperWallBlock.face.normal.y) < 0.55 : true);
 
-      if (
-        stepHit &&
-        stepHit.point.y > preStepFeetY + 0.02 &&
-        stepHit.point.y <= preStepFeetY + maxStepHeight + 0.02
-      ) {
-        const hitNormalY = stepHit.face ? Math.abs(stepHit.face.normal.y) : 1;
-        if (hitNormalY > 0.65) {
-          // Verify headroom at stepped-up position
-          const targetStartY = stepHit.point.y + radius + 0.01;
-          const targetEndY = stepHit.point.y + capsuleHeight - radius + 0.01;
-          _probeSeg.start.set(probeX, targetStartY, probeZ);
-          _probeSeg.end.set(probeX, targetEndY, probeZ);
+      if (!hasUpperWall) {
+        _ray.origin.set(probeX, preStepFeetY + maxStepHeight + 0.08, probeZ);
+        _ray.direction.copy(_downDir);
 
-          let hasObstacle = false;
-          _box.makeEmpty();
-          _box.expandByPoint(_probeSeg.start);
-          _box.expandByPoint(_probeSeg.end);
-          _box.expandByScalar(radius * 0.9);
+        const stepHit = this.bvh.raycastFirst(
+          _ray,
+          THREE.DoubleSide,
+          0.02,
+          maxStepHeight + 0.1
+        );
 
-          this.bvh.shapecast({
-            intersectsBounds: (box) => box.intersectsBox(_box),
-            intersectsTriangle: (tri: ExtendedTriangle) => {
-              const d = tri.closestPointToSegment(
-                _probeSeg,
-                _triPoint,
-                _capsulePoint
-              );
-              if (d < radius * 0.85 && _triPoint.y > stepHit.point.y + 0.05) {
-                hasObstacle = true;
-                return true;
-              }
-              return false;
-            },
-          });
+        if (
+          stepHit &&
+          stepHit.point.y > preStepFeetY + 0.02 &&
+          stepHit.point.y <= preStepFeetY + maxStepHeight + 0.02
+        ) {
+          const hitNormalY = stepHit.face ? Math.abs(stepHit.face.normal.y) : 1;
+          if (hitNormalY > 0.65) {
+            // Verify headroom at stepped-up position
+            const targetStartY = stepHit.point.y + radius + 0.01;
+            const targetEndY = stepHit.point.y + capsuleHeight - radius + 0.01;
+            _probeSeg.start.set(probeX, targetStartY, probeZ);
+            _probeSeg.end.set(probeX, targetEndY, probeZ);
 
-          if (!hasObstacle) {
-            segment.start.copy(_probeSeg.start);
-            segment.end.copy(_probeSeg.end);
-            velocity.y = 0;
-            grounded = true;
+            let hasObstacle = false;
+            _box.makeEmpty();
+            _box.expandByPoint(_probeSeg.start);
+            _box.expandByPoint(_probeSeg.end);
+            _box.expandByScalar(radius * 0.9);
+
+            this.bvh.shapecast({
+              intersectsBounds: (box) => box.intersectsBox(_box),
+              intersectsTriangle: (tri: ExtendedTriangle) => {
+                const d = tri.closestPointToSegment(
+                  _probeSeg,
+                  _triPoint,
+                  _capsulePoint
+                );
+                if (d < radius * 0.85 && _triPoint.y > stepHit.point.y + 0.05) {
+                  hasObstacle = true;
+                  return true;
+                }
+                return false;
+              },
+            });
+
+            if (!hasObstacle) {
+              segment.start.copy(_probeSeg.start);
+              segment.end.copy(_probeSeg.end);
+              velocity.y = 0;
+              grounded = true;
+            }
           }
         }
       }
