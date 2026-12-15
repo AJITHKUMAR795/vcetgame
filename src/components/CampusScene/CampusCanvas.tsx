@@ -22,9 +22,13 @@ const GraphicsSync: React.FC<{ isHighGraphics: boolean }> = ({
   const { gl } = useThree();
 
   useEffect(() => {
-    gl.shadowMap.enabled = isHighGraphics;
+    const isTouchViewport =
+      typeof window !== 'undefined' &&
+      ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+        window.innerWidth < 900);
+    gl.shadowMap.enabled = isHighGraphics && !isTouchViewport;
     gl.shadowMap.needsUpdate = true;
-    const maxDpr = isHighGraphics ? 2 : 1;
+    const maxDpr = isTouchViewport ? 1.25 : isHighGraphics ? 2 : 1;
     gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   }, [gl, isHighGraphics]);
 
@@ -71,7 +75,7 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
   const campusWorldRef = useRef<THREE.Group>(null);
 
   return (
-    <div className="w-full h-full relative select-none">
+    <div className="w-full h-full relative select-none touch-none">
       <Canvas
         shadows={isHighGraphics}
         dpr={isHighGraphics ? [1, 2] : [0.75, 1]}

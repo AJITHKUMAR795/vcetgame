@@ -42,6 +42,15 @@ import {
   WAVE_INTERMISSION_MS,
 } from '../invasion/invasionCore.mjs';
 
+export interface MobileInputState {
+  moveX: number;
+  moveZ: number;
+  isSprinting: boolean;
+  isFiring: boolean;
+  jumpQueued: boolean;
+  sprintLocked: boolean;
+}
+
 export interface EliminationInfo {
   killerName: string;
   isHeadshot: boolean;
@@ -72,8 +81,16 @@ interface GameContextValue {
   selfTeam: TeamId;
   isPointerLocked: boolean;
   setIsPointerLocked: (locked: boolean) => void;
+  isTouchDevice: boolean;
+  isTouchDeviceRef: React.MutableRefObject<boolean>;
+  isMobilePaused: boolean;
+  setIsMobilePaused: (paused: boolean) => void;
+  isMobilePausedRef: React.MutableRefObject<boolean>;
+  mobileInputRef: React.MutableRefObject<MobileInputState>;
+  triggerMobileShotRef: React.MutableRefObject<(() => void) | null>;
   hasEnteredArena: boolean;
   isScoreboardOpen: boolean;
+  setIsScoreboardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   isColliderReady: boolean;
   setIsColliderReady: (ready: boolean) => void;
 
@@ -242,6 +259,8 @@ export const GameProvider: React.FC<{
     networkManager.getRemotePlayers()
   );
   const [isPointerLocked, setIsPointerLocked] = useState<boolean>(false);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
+  const [isMobilePaused, setIsMobilePaused] = useState<boolean>(false);
   const [hasEnteredArena, setHasEnteredArena] = useState<boolean>(false);
   const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
   const [isColliderReady, setIsColliderReady] = useState<boolean>(false);
@@ -309,6 +328,19 @@ export const GameProvider: React.FC<{
   const offlineInvasionRef = useRef<InvasionWaveState | null>(null);
   const offlineRespawnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatsRef = useRef<PlayerStats>(playerStats);
+  const isTouchDeviceRef = useRef<boolean>(false);
+  const isMobilePausedRef = useRef<boolean>(false);
+  isTouchDeviceRef.current = isTouchDevice;
+  isMobilePausedRef.current = isMobilePaused;
+  const mobileInputRef = useRef<MobileInputState>({
+    moveX: 0,
+    moveZ: 0,
+    isSprinting: false,
+    isFiring: false,
+    jumpQueued: false,
+    sprintLocked: false,
+  });
+  const triggerMobileShotRef = useRef<(() => void) | null>(null);
   const ammoListenersRef = useRef<Set<() => void>>(new Set());
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastShotAtRef = useRef<number>(0);
@@ -608,6 +640,37 @@ export const GameProvider: React.FC<{
     };
   }, []);
 
+  // Detect phone/tablet touch devices & switch smoothly if user uses touch input
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const hasTouch = 'ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0;
+    if (coarse || (hasTouch && window.innerWidth < 1024)) {
+      setIsTouchDevice(true);
+    }
+
+    const onTouchStart = () => {
+      if (!isTouchDeviceRef.current) {
+        setIsTouchDevice(true);
+      }
+      soundEngine.warmup();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && window.innerWidth >= 1024 && !coarse) {
+        if (isTouchDeviceRef.current) {
+          setIsTouchDevice(false);
+        }
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, []);
+
   const setMode = useCallback((nextMode: AppMode) => {
     if (nextMode === 'explorer' && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock();
@@ -623,6 +686,11 @@ export const GameProvider: React.FC<{
   const requestPointerLock = useCallback(() => {
     if (mode !== 'game' || matchPhase !== 'playing') return;
     soundEngine.warmup();
+    if (isTouchDeviceRef.current) {
+      setIsMobilePaused(false);
+      setHasEnteredArena(true);
+      return;
+    }
     const el = canvasElementRef.current;
     if (el && document.pointerLockElement !== el) {
       try {
@@ -649,6 +717,15 @@ export const GameProvider: React.FC<{
       setMatchSummary(null);
       setKillFeed([]);
       setEliminationInfo(null);
+      setIsMobilePaused(false);
+      mobileInputRef.current = {
+        moveX: 0,
+        moveZ: 0,
+        isSprinting: false,
+        isFiring: false,
+        jumpQueued: false,
+        sprintLocked: false,
+      };
       offlineInvasionRef.current = null;
       setInvasionHud({
         wave: 1,
@@ -682,6 +759,11 @@ export const GameProvider: React.FC<{
       setMatchPhase('playing');
       networkManager.connect(normalized);
 
+      if (isTouchDeviceRef.current) {
+        setHasEnteredArena(true);
+        return;
+      }
+
       const el = canvasElementRef.current;
       if (el && document.pointerLockElement !== el) {
         try {
@@ -694,7 +776,7 @@ export const GameProvider: React.FC<{
         }
       }
     },
-    []
+    [notifyAmmoListeners]
   );
 
   const leaveToLobby = useCallback(() => {
@@ -707,6 +789,10 @@ export const GameProvider: React.FC<{
     }
     offlineInvasionRef.current = null;
     networkManager.disconnect();
+    mobileInputRef.current.isFiring = false;
+    mobileInputRef.current.moveX = 0;
+    mobileInputRef.current.moveZ = 0;
+    setIsMobilePaused(false);
     setHasEnteredArena(false);
     setIsScoreboardOpen(false);
     setMatchSummary(null);
@@ -1126,8 +1212,16 @@ export const GameProvider: React.FC<{
       selfTeam,
       isPointerLocked,
       setIsPointerLocked,
+      isTouchDevice,
+      isTouchDeviceRef,
+      isMobilePaused,
+      setIsMobilePaused,
+      isMobilePausedRef,
+      mobileInputRef,
+      triggerMobileShotRef,
       hasEnteredArena,
       isScoreboardOpen,
+      setIsScoreboardOpen,
       isColliderReady,
       setIsColliderReady,
       canvasElementRef,
@@ -1181,6 +1275,8 @@ export const GameProvider: React.FC<{
       pingMs,
       selfTeam,
       isPointerLocked,
+      isTouchDevice,
+      isMobilePaused,
       hasEnteredArena,
       isScoreboardOpen,
       isColliderReady,

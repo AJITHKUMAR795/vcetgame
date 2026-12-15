@@ -18,6 +18,8 @@ import {
   Clock,
   Sliders,
   Bot,
+  Pause,
+  Trophy,
 } from 'lucide-react';
 import { useGame } from './GameContext';
 import { ModeToggle } from './ModeToggle';
@@ -25,6 +27,7 @@ import { LobbyOverlay } from './LobbyOverlay';
 import { ScoreboardOverlay } from './ScoreboardOverlay';
 import { MatchEndOverlay } from './MatchEndOverlay';
 import { SettingsPanel } from './SettingsPanel';
+import { MobileControls } from './MobileControls';
 import { WEAPON_LIST, WEAPONS } from '../weapons/weaponsConfig';
 import { SolarState } from '@/utils/solarTime';
 
@@ -179,7 +182,7 @@ const DamageVignette: React.FC<{ health: number; isAlive: boolean }> = ({
   );
 };
 
-const WeaponAmmoHUD: React.FC = () => {
+const WeaponAmmoHUD: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { playerStatsRef, subscribeAmmo, switchWeapon } = useGame();
   const [, setAmmoVersion] = useState(0);
 
@@ -228,8 +231,8 @@ const WeaponAmmoHUD: React.FC = () => {
   }, [stats.isReloading, stats.reloadStartedAt, stats.reloadDurationMs, playerStatsRef]);
 
   return (
-    <div className="pointer-events-auto flex flex-col items-end gap-2">
-      <div className="flex items-center gap-1.5">
+    <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2">
+      <div className="flex items-center gap-1 sm:gap-1.5">
         {WEAPON_LIST.map((w) => {
           const active = w.id === stats.activeWeaponId;
           return (
@@ -237,47 +240,59 @@ const WeaponAmmoHUD: React.FC = () => {
               key={w.id}
               type="button"
               onClick={() => switchWeapon(w.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+              className={`rounded-lg font-bold border transition ${
+                compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'
+              } ${
                 active
                   ? 'bg-slate-100 text-slate-950 border-white shadow-md'
                   : 'bg-slate-950/80 text-slate-300 border-slate-800 hover:border-slate-600'
               }`}
             >
-              [{w.slot}] {w.id.toUpperCase()}
+              {compact ? w.id.toUpperCase() : `[${w.slot}] ${w.id.toUpperCase()}`}
             </button>
           );
         })}
       </div>
 
-      <div className="min-w-[235px] rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl px-4 py-3 shadow-2xl space-y-2">
-        <div className="flex items-center justify-between gap-4">
+      <div
+        className={`rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl shadow-2xl space-y-1.5 ${
+          compact ? 'min-w-[148px] px-2.5 py-1.5' : 'min-w-[235px] px-4 py-3 space-y-2'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 sm:gap-4">
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-bold text-slate-200 uppercase tracking-wider">
-                {activeWeapon.name}
+              <span
+                className={`font-bold text-slate-200 uppercase tracking-wider ${
+                  compact ? 'text-[9px]' : 'text-[11px]'
+                }`}
+              >
+                {compact ? activeWeapon.id.toUpperCase() : activeWeapon.name}
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono font-bold text-sky-300">
-                {activeWeapon.isAutomatic ? 'AUTO' : 'SEMI'}
-              </span>
+              {!compact && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono font-bold text-sky-300">
+                  {activeWeapon.isAutomatic ? 'AUTO' : 'SEMI'}
+                </span>
+              )}
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">
+            <div className={`text-slate-400 mt-0.5 ${compact ? 'text-[9px]' : 'text-[10px]'}`}>
               {stats.isReloading ? (
                 <span className="text-amber-400 font-bold">
                   RELOADING {reloadRemainingSec.toFixed(1)}s
                 </span>
               ) : magCount === 0 ? (
                 <span className="text-rose-400 font-bold animate-pulse">
-                  EMPTY • PRESS [R] TO RELOAD
+                  {compact ? 'EMPTY' : 'EMPTY • PRESS [R] TO RELOAD'}
                 </span>
               ) : (
-                <span>[R] Reload • [LMB / F] Fire</span>
+                <span>{compact ? 'Ready' : '[R] Reload • [LMB / F] Fire'}</span>
               )}
             </div>
           </div>
 
           <div className="text-right font-mono">
             <span
-              className={`text-2xl font-black ${
+              className={`${compact ? 'text-lg' : 'text-2xl'} font-black ${
                 magCount === 0
                   ? 'text-rose-400'
                   : isLowAmmo
@@ -287,7 +302,7 @@ const WeaponAmmoHUD: React.FC = () => {
             >
               {magCount}
             </span>
-            <span className="text-xs text-slate-400 font-bold">
+            <span className="text-[10px] sm:text-xs text-slate-400 font-bold">
               {' '}
               / {reserveCount}
             </span>
@@ -320,8 +335,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     pingMs,
     selfTeam,
     isPointerLocked,
+    isTouchDevice,
+    isMobilePaused,
+    setIsMobilePaused,
     hasEnteredArena,
     isScoreboardOpen,
+    setIsScoreboardOpen,
     isColliderReady,
     isDebugCoordsEnabled,
     debugCoords,
@@ -391,15 +410,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const isTdm = matchSnapshot.gameMode === 'tdm';
   const isInvasion = matchSnapshot.gameMode === 'invasion';
+  const showPlayHud = isTouchDevice ? !isMobilePaused : isPointerLocked;
   const ffaLeaderKills = Math.max(
     playerStats.kills,
     ...remotePlayers.map((p) => p.kills)
   );
 
   return (
-    <div className="fixed inset-0 z-30 pointer-events-none select-none font-sans">
+    <div className="fixed inset-0 z-30 pointer-events-none select-none touch-none font-sans">
       {/* Red Damage Vignette Flash */}
       <DamageVignette health={playerStats.health} isAlive={playerStats.isAlive} />
+
+      {/* Mobile Touch Controls (Joystick, Aim Drag, Fire/Jump/Reload) */}
+      <MobileControls />
 
       {/* Tab-Held Scoreboard */}
       {isScoreboardOpen && <ScoreboardOverlay />}
@@ -426,12 +449,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       ))}
 
       {/* Top HUD Row */}
-      <div className="flex items-start justify-between p-4 gap-3">
-        {/* Top-Left: Arena Branding + Mode Switcher + Solar Time + Debug Coords */}
+      <div className="flex items-start justify-between p-2 sm:p-4 gap-2 sm:gap-3">
+        {/* Top-Left: Arena Branding + Mode Switcher + Solar Time + Mobile Pause/Board */}
         <div className="flex flex-col items-start gap-2">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl shadow-xl">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center font-black text-slate-950 text-[11px] tracking-wider">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-2 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl shadow-xl">
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center font-black text-slate-950 text-[10px] sm:text-[11px] tracking-wider">
                 VCET
               </div>
               <div className="hidden lg:block">
@@ -444,13 +467,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             </div>
 
-            <ModeToggle />
+            {!isTouchDevice && <ModeToggle />}
 
             <button
               type="button"
               onClick={onToggleTimePanel}
               title="Adjust Erode Solar Lighting"
-              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-slate-800 text-xs font-mono font-bold text-slate-200 backdrop-blur-xl transition shadow-lg"
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-slate-800 text-xs font-mono font-bold text-slate-200 backdrop-blur-xl transition shadow-lg"
             >
               {solarState.isNight ? (
                 <Moon className="w-3.5 h-3.5 text-sky-300" />
@@ -459,6 +482,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
               <span>{solarState.formattedTime}</span>
             </button>
+
+            {isTouchDevice && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsMobilePaused(true)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/85 border border-slate-700 text-xs font-bold text-white backdrop-blur-xl shadow-lg"
+                >
+                  <Pause className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="hidden xs:inline">Menu</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsScoreboardOpen((prev) => !prev)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/85 border border-slate-700 text-xs font-bold text-white backdrop-blur-xl shadow-lg"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                </button>
+              </>
+            )}
           </div>
 
           {isDebugCoordsEnabled && (
@@ -493,7 +536,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Top-Center: Match Timer / Score Limit OR Invasion Wave & Hostiles */}
-        <div className="hidden md:flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-950/90 border border-slate-700/80 backdrop-blur-xl shadow-2xl">
+        <div className="flex items-center gap-2 sm:gap-3 px-2.5 sm:px-4 py-1 sm:py-2 rounded-xl sm:rounded-2xl bg-slate-950/90 border border-slate-700/80 backdrop-blur-xl shadow-2xl">
           {isInvasion ? (
             <>
               <div className="flex items-center gap-2">
@@ -603,9 +646,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Top-Right: Connection Status, Ping/Latency, Telemetry & Kill Feed */}
-        <div className="flex flex-col items-end gap-2">
-          <div className="pointer-events-auto flex items-center gap-2">
-            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-xs">
+        <div className="flex flex-col items-end gap-1.5 sm:gap-2">
+          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-xl text-[10px] sm:text-xs">
               <span
                 className={`w-2 h-2 rounded-full ${
                   networkStatus === 'connected'
@@ -746,54 +789,77 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Center Dynamic Crosshair (when pointer locked) OR Pause / Settings Menu */}
-      {isPointerLocked ? (
+      {/* Center Dynamic Crosshair (when active) OR Pause / Settings Menu */}
+      {showPlayHud ? (
         playerStats.isAlive && !isScoreboardOpen && (
           <DynamicCrosshair isReloading={playerStats.isReloading} />
         )
       ) : (
         !isScoreboardOpen && (
-          <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[2px]">
+          <div className="fixed inset-0 z-40 overflow-y-auto flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-[2px]">
             {isSettingsOpen ? (
               <SettingsPanel onClose={() => setIsSettingsOpen(false)} />
             ) : (
-              <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-950/92 border border-slate-700/80 backdrop-blur-xl p-6 text-center shadow-2xl">
+              <div className="pointer-events-auto max-w-md w-full rounded-2xl bg-slate-950/92 border border-slate-700/80 backdrop-blur-xl p-5 sm:p-6 text-center shadow-2xl">
                 <div className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-1">
-                  {hasEnteredArena ? 'Paused • ESC to Unlock' : 'Match Active'}
+                  {isTouchDevice
+                    ? 'Touch Controls Ready'
+                    : hasEnteredArena
+                    ? 'Paused • ESC to Unlock'
+                    : 'Match Active'}
                 </div>
                 <h2 className="text-xl font-extrabold text-white mb-2">
-                  {hasEnteredArena ? 'Game Paused' : 'Click to Lock Aim'}
+                  {isTouchDevice
+                    ? 'Game Paused'
+                    : hasEnteredArena
+                    ? 'Game Paused'
+                    : 'Click to Lock Aim'}
                 </h2>
                 <p className="text-xs text-slate-300 leading-relaxed mb-4">
-                  Hold <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd> anytime to view the live scoreboard.
+                  {isTouchDevice
+                    ? 'Use the left joystick to move/sprint and drag the right side to aim.'
+                    : (
+                      <>
+                        Hold <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd> anytime to view the live scoreboard.
+                      </>
+                    )}
                 </p>
 
-                <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mb-5">
-                  <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">WASD</kbd>{' '}
-                    Move
+                {isTouchDevice ? (
+                  <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mb-5">
+                    <div><span className="font-bold text-white">Left Pad</span> Move &amp; Sprint</div>
+                    <div><span className="font-bold text-white">Right Drag</span> Aim Camera</div>
+                    <div><span className="font-bold text-white">FIRE</span> Shoot &amp; Track</div>
+                    <div><span className="font-bold text-white">JUMP / RLD</span> Action</div>
                   </div>
-                  <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB / F</kbd>{' '}
-                    Shoot (Hold Auto)
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] text-slate-300 bg-slate-900/80 border border-slate-800 rounded-xl p-3 mb-5">
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">WASD</kbd>{' '}
+                      Move
+                    </div>
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB / F</kbd>{' '}
+                      Shoot (Hold Auto)
+                    </div>
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Shift</kbd>{' '}
+                      Sprint
+                    </div>
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Space</kbd>{' '}
+                      Jump
+                    </div>
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd>{' '}
+                      Scoreboard
+                    </div>
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">P</kbd>{' '}
+                      Debug Coords
+                    </div>
                   </div>
-                  <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Shift</kbd>{' '}
-                    Sprint
-                  </div>
-                  <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Space</kbd>{' '}
-                    Jump
-                  </div>
-                  <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Tab</kbd>{' '}
-                    Scoreboard
-                  </div>
-                  <div>
-                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">P</kbd>{' '}
-                    Debug Coords
-                  </div>
-                </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -873,19 +939,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )
       )}
 
-      {/* Bottom HUD Row */}
-      <div className="fixed bottom-0 inset-x-0 p-4 flex items-end justify-between gap-4">
-        <div className="w-60 rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl p-3.5 shadow-2xl space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 font-bold text-rose-400">
-              <Heart className="w-3.5 h-3.5" />
+      {/* Health & Weapon HUD: upper compact row on mobile (keeps bottom thumb zones clear), bottom corners on desktop */}
+      <div
+        className={`fixed inset-x-0 flex items-start justify-between gap-2 pointer-events-none ${
+          isTouchDevice
+            ? 'top-[60px] px-2.5'
+            : 'bottom-0 p-4 items-end'
+        }`}
+      >
+        <div
+          className={`rounded-2xl bg-slate-950/85 border border-slate-800/90 backdrop-blur-xl shadow-2xl ${
+            isTouchDevice ? 'w-36 p-2 space-y-1' : 'w-60 p-3.5 space-y-2'
+          }`}
+        >
+          <div className={`flex items-center justify-between ${isTouchDevice ? 'text-[10px]' : 'text-xs'}`}>
+            <span className="flex items-center gap-1 font-bold text-rose-400">
+              <Heart className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               HP
             </span>
             <span className="font-mono font-extrabold text-white">
               {playerStats.health} / {playerStats.maxHealth}
             </span>
           </div>
-          <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div className="h-1.5 sm:h-2 rounded-full bg-slate-800 overflow-hidden">
             <div
               className={`h-full transition-all duration-150 ${
                 playerStats.health <= 30
@@ -898,16 +974,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-between text-xs pt-0.5">
-            <span className="flex items-center gap-1.5 font-bold text-sky-400">
-              <Shield className="w-3.5 h-3.5" />
+          <div className={`flex items-center justify-between pt-0.5 ${isTouchDevice ? 'text-[10px]' : 'text-xs'}`}>
+            <span className="flex items-center gap-1 font-bold text-sky-400">
+              <Shield className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               ARMOR
             </span>
             <span className="font-mono font-extrabold text-white">
               {playerStats.armor}
             </span>
           </div>
-          <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div className="h-1 sm:h-1.5 rounded-full bg-slate-800 overflow-hidden">
             <div
               className="h-full bg-sky-400 transition-all duration-150"
               style={{
@@ -917,7 +993,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        <WeaponAmmoHUD />
+        <WeaponAmmoHUD compact={isTouchDevice} />
       </div>
     </div>
   );

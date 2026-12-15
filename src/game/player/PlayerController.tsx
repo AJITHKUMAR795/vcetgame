@@ -30,6 +30,9 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     applyFallDamage,
     playerTransformRef,
     playerStatsRef,
+    isTouchDeviceRef,
+    isMobilePausedRef,
+    mobileInputRef,
     isDebugCoordsEnabled,
     setDebugCoords,
   } = useGame();
@@ -138,6 +141,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     const onCanvasClick = () => {
       if (matchPhase !== 'playing') return;
       soundEngine.warmup();
+      if (isTouchDeviceRef.current) return;
       if (document.pointerLockElement !== gl.domElement) {
         try {
           const res = gl.domElement.requestPointerLock?.() as unknown;
@@ -182,26 +186,37 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     euler.current.set(t.pitch, t.yaw, 0, 'YXZ');
     camera.quaternion.setFromEuler(euler.current);
 
-    // 2. Smooth horizontal acceleration on XZ plane (locked while eliminated or in lobby/ended)
+    // 2. Smooth horizontal acceleration on XZ plane (supports desktop Pointer Lock AND mobile touch)
     const isLocked = document.pointerLockElement === gl.domElement;
+    const isTouchActive = isTouchDeviceRef.current && !isMobilePausedRef.current;
     const curStats = playerStatsRef.current;
-    const canMove = isLocked && matchPhase === 'playing' && curStats.isAlive;
+    const canMove = (isLocked || isTouchActive) && matchPhase === 'playing' && curStats.isAlive;
+    const mob = mobileInputRef.current;
+
+    const kbForward =
+      (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
+      (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+    const kbRight =
+      (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
+      (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+
     const moveForward = canMove
-      ? (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
-        (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)
+      ? Math.max(-1, Math.min(1, kbForward + mob.moveZ))
       : 0;
     const moveRight = canMove
-      ? (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
-        (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0)
+      ? Math.max(-1, Math.min(1, kbRight + mob.moveX))
       : 0;
 
     const isSprinting =
-      canMove && Boolean(keys['ShiftLeft'] || keys['ShiftRight']) && moveForward > 0;
+      canMove &&
+      ((Boolean(keys['ShiftLeft'] || keys['ShiftRight']) && moveForward > 0) ||
+        (mob.isSprinting && Math.hypot(mob.moveX, mob.moveZ) > 0.2));
     t.isSprinting = isSprinting;
 
-    const targetSpeed = isSprinting
-      ? PLAYER_PHYSICS.sprintSpeed
-      : PLAYER_PHYSICS.walkSpeed;
+    const inputMag = Math.min(1, Math.hypot(moveForward, moveRight));
+    const targetSpeed =
+      (isSprinting ? PLAYER_PHYSICS.sprintSpeed : PLAYER_PHYSICS.walkSpeed) *
+      (inputMag > 0 ? inputMag : 1);
 
     forwardVec.current.set(-Math.sin(t.yaw), 0, -Math.cos(t.yaw));
     rightVec.current.set(Math.cos(t.yaw), 0, -Math.sin(t.yaw));
@@ -232,7 +247,11 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       blend
     );
 
-    // 3. Coyote time & buffered jump
+    // 3. Coyote time & buffered jump (keyboard Space OR mobile Jump button)
+    if (mob.jumpQueued) {
+      jumpBufferRef.current = PLAYER_PHYSICS.jumpBufferSec;
+      mob.jumpQueued = false;
+    }
     if (t.isGrounded) {
       coyoteTimerRef.current = PLAYER_PHYSICS.coyoteTimeSec;
     } else {

@@ -7,7 +7,7 @@ import { ModeToggle } from './ModeToggle';
 import { GameModeType, PreferredTeamOption } from '../types';
 
 export const LobbyOverlay: React.FC = () => {
-  const { lobbyOptions, joinMatch, isColliderReady } = useGame();
+  const { lobbyOptions, joinMatch, isColliderReady, isTouchDevice } = useGame();
 
   const [playerName, setPlayerName] = useState(lobbyOptions.playerName);
   const [roomId, setRoomId] = useState(lobbyOptions.roomId);
@@ -36,7 +36,7 @@ export const LobbyOverlay: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-between p-4 sm:p-6 bg-slate-950/65 backdrop-blur-md pointer-events-auto">
+    <div className="fixed inset-0 z-40 overflow-y-auto flex flex-col justify-between p-3 sm:p-6 bg-slate-950/65 backdrop-blur-md pointer-events-auto touch-pan-y">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-slate-950/85 border border-slate-800 shadow-xl">
@@ -234,12 +234,22 @@ export const LobbyOverlay: React.FC = () => {
       </div>
 
       {/* Footer Hint */}
-      <div className="text-center text-[11px] text-slate-400">
-        Controls: <span className="text-slate-200 font-semibold">WASD</span> Move •{' '}
-        <span className="text-slate-200 font-semibold">LMB</span> Fire •{' '}
-        <span className="text-slate-200 font-semibold">R</span> Reload •{' '}
-        <span className="text-slate-200 font-semibold">Tab</span> Scoreboard •{' '}
-        <span className="text-slate-200 font-semibold">P</span> Coords
+      <div className="text-center text-[11px] text-slate-400 pb-2">
+        {isTouchDevice ? (
+          <>
+            Touch Controls: <span className="text-slate-200 font-semibold">Left Pad</span> Move/Sprint •{' '}
+            <span className="text-slate-200 font-semibold">Right Drag</span> Aim •{' '}
+            <span className="text-slate-200 font-semibold">FIRE</span> Shoot
+          </>
+        ) : (
+          <>
+            Controls: <span className="text-slate-200 font-semibold">WASD</span> Move •{' '}
+            <span className="text-slate-200 font-semibold">LMB / F</span> Fire •{' '}
+            <span className="text-slate-200 font-semibold">R</span> Reload •{' '}
+            <span className="text-slate-200 font-semibold">Tab</span> Scoreboard •{' '}
+            <span className="text-slate-200 font-semibold">P</span> Coords
+          </>
+        )}
       </div>
     </div>
   );

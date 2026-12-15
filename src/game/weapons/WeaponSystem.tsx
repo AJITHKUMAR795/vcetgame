@@ -82,15 +82,22 @@ export const WeaponSystem: React.FC = () => {
     pushFloatingDamageNumber,
     hitBot,
     matchSnapshot,
+    matchPhase,
     selfTeam,
     playerStats,
     playerStatsRef,
     playerTransformRef,
+    isTouchDeviceRef,
+    isMobilePausedRef,
+    mobileInputRef,
+    triggerMobileShotRef,
     fireWeapon,
   } = useGame();
 
   const matchSnapshotRef = useRef(matchSnapshot);
   matchSnapshotRef.current = matchSnapshot;
+  const matchPhaseRef = useRef(matchPhase);
+  matchPhaseRef.current = matchPhase;
   const selfTeamRef = useRef(selfTeam);
   selfTeamRef.current = selfTeam;
 
@@ -321,8 +328,17 @@ export const WeaponSystem: React.FC = () => {
     []
   );
 
+  const isGameplayInputReady = useCallback(() => {
+    if (document.pointerLockElement === gl.domElement) return true;
+    return (
+      isTouchDeviceRef.current &&
+      matchPhaseRef.current === 'playing' &&
+      !isMobilePausedRef.current
+    );
+  }, [gl, isTouchDeviceRef, isMobilePausedRef]);
+
   const tryShoot = useCallback((): boolean => {
-    if (document.pointerLockElement !== gl.domElement) return false;
+    if (!isGameplayInputReady()) return false;
 
     const didFire = fireWeapon();
     if (!didFire) return false;
@@ -542,6 +558,7 @@ export const WeaponSystem: React.FC = () => {
     return true;
   }, [
     gl,
+    isGameplayInputReady,
     fireWeapon,
     playerStatsRef,
     camera,
@@ -554,6 +571,17 @@ export const WeaponSystem: React.FC = () => {
     spawnImpactSparks,
     spawnTracer,
   ]);
+
+  // Register instant mobile FIRE button hook + pointer/keyboard listeners
+  useEffect(() => {
+    triggerMobileShotRef.current = () => {
+      fireBufferUntilRef.current = performance.now() + 140;
+      tryShoot();
+    };
+    return () => {
+      triggerMobileShotRef.current = null;
+    };
+  }, [triggerMobileShotRef, tryShoot]);
 
   // Pointer, mouse & keyboard fire listeners (buffered clicks + reliable moving/trackpad support)
   useEffect(() => {
@@ -647,12 +675,15 @@ export const WeaponSystem: React.FC = () => {
     const liveStats = playerStatsRef.current;
     const liveWeapon = WEAPONS[liveStats.activeWeaponId];
 
-    // 1. Hold-to-auto-fire + 140ms buffered tap fire
+    // 1. Hold-to-auto-fire (desktop mouse/F OR mobile FIRE button) + 140ms buffered tap fire
     const hasBufferedFire = performance.now() <= fireBufferUntilRef.current;
+    const isHoldingAuto =
+      isMouseDownRef.current ||
+      isFireKeyDownRef.current ||
+      mobileInputRef.current.isFiring;
     if (
-      document.pointerLockElement === gl.domElement &&
-      (((isMouseDownRef.current || isFireKeyDownRef.current) && liveWeapon.isAutomatic) ||
-        hasBufferedFire)
+      isGameplayInputReady() &&
+      ((isHoldingAuto && liveWeapon.isAutomatic) || hasBufferedFire)
     ) {
       tryShoot();
     }
@@ -773,7 +804,7 @@ export const WeaponSystem: React.FC = () => {
     // 7. Update 3D small "x" laser aim marker on surface/target where gun is pointed
     const aimGrp = aimCrossRef.current;
     if (aimGrp) {
-      if (document.pointerLockElement !== gl.domElement || !liveStats.isAlive) {
+      if (!isGameplayInputReady() || !liveStats.isAlive) {
         aimGrp.visible = false;
       } else {
         camera.getWorldPosition(_rayOrigin);
