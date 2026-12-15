@@ -282,8 +282,8 @@ export const MobileControls: React.FC = () => {
       >
         {/* Resting Joystick Hint Ring when untouched */}
         {!joystickUi.active && (
-          <div className="absolute left-7 bottom-7 w-24 h-24 rounded-full border border-white/20 bg-slate-950/35 backdrop-blur-sm flex items-center justify-center">
-            <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center text-[9px] font-black text-white/90 tracking-wider">
+          <div className="absolute left-5 bottom-4 sm:left-7 sm:bottom-6 w-20 h-20 sm:w-24 sm:h-24 rounded-full border border-white/25 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/30 border border-white/50 flex items-center justify-center text-[8px] sm:text-[9px] font-black text-white/95 tracking-wider">
               MOVE
             </div>
           </div>
@@ -338,10 +338,10 @@ export const MobileControls: React.FC = () => {
             return next;
           });
         }}
-        className={`fixed left-6 bottom-36 pointer-events-auto touch-none flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10px] font-black uppercase tracking-wider border backdrop-blur-md transition ${
+        className={`fixed left-5 bottom-28 sm:left-6 sm:bottom-32 pointer-events-auto touch-none flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider border backdrop-blur-md transition ${
           sprintLocked
             ? 'bg-cyan-500/85 text-slate-950 border-white shadow-lg'
-            : 'bg-slate-950/70 text-slate-300 border-slate-700/80'
+            : 'bg-slate-950/75 text-slate-200 border-slate-700/80'
         }`}
       >
         <Zap className="w-3 h-3" />
@@ -349,7 +349,7 @@ export const MobileControls: React.FC = () => {
       </button>
 
       {/* Right-Side Ergonomic Action Buttons */}
-      <div className="fixed right-4 bottom-5 pointer-events-none flex items-end gap-3">
+      <div className="fixed right-3 bottom-3 sm:right-5 sm:bottom-5 pointer-events-none flex items-end gap-2.5 sm:gap-3">
         {/* Reload Button */}
         <button
           type="button"
@@ -358,9 +358,9 @@ export const MobileControls: React.FC = () => {
             soundEngine.warmup();
             reloadWeapon();
           }}
-          className="pointer-events-auto touch-none w-12 h-12 mb-1 rounded-full bg-slate-950/80 active:bg-amber-500 active:text-slate-950 border border-slate-600/80 text-amber-300 flex flex-col items-center justify-center shadow-xl backdrop-blur-md"
+          className="pointer-events-auto touch-none w-11 h-11 sm:w-12 sm:h-12 mb-0.5 sm:mb-1 rounded-full bg-slate-950/85 active:bg-amber-500 active:text-slate-950 border border-amber-400/70 text-amber-300 flex flex-col items-center justify-center shadow-xl backdrop-blur-md"
         >
-          <RotateCw className="w-4 h-4" />
+          <RotateCw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           <span className="text-[8px] font-black uppercase mt-0.5">RLD</span>
         </button>
 
@@ -372,9 +372,9 @@ export const MobileControls: React.FC = () => {
             soundEngine.warmup();
             mobileInputRef.current.jumpQueued = true;
           }}
-          className="pointer-events-auto touch-none w-14 h-14 mb-4 rounded-full bg-slate-950/80 active:bg-emerald-400 active:text-slate-950 border border-emerald-400/60 text-emerald-300 flex flex-col items-center justify-center shadow-xl backdrop-blur-md"
+          className="pointer-events-auto touch-none w-12 h-12 sm:w-14 sm:h-14 mb-2 sm:mb-4 rounded-full bg-slate-950/85 active:bg-emerald-400 active:text-slate-950 border border-emerald-400/70 text-emerald-300 flex flex-col items-center justify-center shadow-xl backdrop-blur-md"
         >
-          <ArrowUp className="w-5 h-5" />
+          <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5" />
           <span className="text-[8px] font-black uppercase">JUMP</span>
         </button>
 
@@ -385,14 +385,14 @@ export const MobileControls: React.FC = () => {
           onTouchMove={onFireTouchMove}
           onTouchEnd={onFireTouchEnd}
           onTouchCancel={onFireTouchEnd}
-          className={`pointer-events-auto touch-none w-20 h-20 rounded-full border-2 flex flex-col items-center justify-center shadow-2xl backdrop-blur-md transition-transform ${
+          className={`pointer-events-auto touch-none w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 flex flex-col items-center justify-center shadow-2xl backdrop-blur-md transition-transform ${
             fireHeld
               ? 'scale-95 bg-rose-500 border-white text-white shadow-rose-500/50'
-              : 'bg-rose-600/85 border-rose-300/80 text-white shadow-rose-950/50'
+              : 'bg-rose-600/90 border-rose-200/90 text-white shadow-rose-950/50'
           }`}
         >
-          <Crosshair className="w-7 h-7" />
-          <span className="text-[10px] font-black uppercase tracking-wider mt-0.5">
+          <Crosshair className="w-5 h-5 sm:w-7 sm:h-7" />
+          <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider mt-0.5">
             FIRE
           </span>
         </button>

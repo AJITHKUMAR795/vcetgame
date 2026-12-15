@@ -249,7 +249,7 @@ function CampusExperience() {
   const isExplorer = mode === 'explorer';
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans">
+    <main className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950 font-sans">
       {/* 3D Canvas Viewport */}
       <CampusCanvas
         mode={mode}

@@ -943,7 +943,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       <div
         className={`fixed inset-x-0 flex items-start justify-between gap-2 pointer-events-none ${
           isTouchDevice
-            ? 'top-[60px] px-2.5'
+            ? 'top-12 px-2.5'
             : 'bottom-0 p-4 items-end'
         }`}
       >
