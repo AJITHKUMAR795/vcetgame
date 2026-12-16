@@ -394,7 +394,7 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <FloorSlab width={W - 0.8} length={wingNS - 0.8} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
         </group>
         <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
-          <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} opening={{ x: 0, z: 0, w: 3.24, l: 6.4 }} />
+          <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} opening={{ x: 0, z: 0, w: 3.55, l: 7.2 }} />
         </group>
         <group position={[W / 2 - wingEW / 2, 0, 0]}>
           <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
@@ -587,12 +587,13 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     const H = 14;
     const mainW = 52;
     const mainL = 16;
-    const extW = 16;
-    const extL = 32;
+    const extW = 14;
+    const extL = 18;
+    const junctionX = mainW / 2 - extW / 2;
 
     return (
       <group>
-        {/* Main Wing (52 x 16) */}
+        {/* Main Wing (52 x 16) with South door at Courtyard [0] AND Junction Pass-through [junctionX] */}
         <EnterableBuildingShell
           width={mainW}
           length={mainL}
@@ -603,6 +604,8 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           wallMaterial={wallWhiteMat}
           floorMaterial={MAT_FLOOR_GRANITE}
           doors={{ south: true, north: true, west: true }}
+          southDoorOffsets={[0, junctionX]}
+          doorWidth={5.0}
           stairPos={[-14, 0]}
         >
           <ClassroomSet position={[-4, 0.16, 0]} />
@@ -610,8 +613,8 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <ClassroomSet position={[0, 3.62, 0]} />
         </EnterableBuildingShell>
 
-        {/* Connected Extension Wing (16 x 32) */}
-        <group position={[mainW / 2 - extW / 2, 0, mainL / 2 + extL / 2]}>
+        {/* Connected Extension Wing (14 x 18, clear of Canteen) */}
+        <group position={[junctionX, 0, mainL / 2 + extL / 2]}>
           <EnterableBuildingShell
             width={extW}
             length={extL}
@@ -622,17 +625,17 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
             wallMaterial={wallWhiteMat}
             floorMaterial={MAT_FLOOR_GRANITE}
             doors={{ north: true, south: true, west: true }}
-            doorWidth={4.8}
-            stairPos={[0, 8]}
+            doorWidth={5.0}
+            stairPos={[3.4, 1.5]}
           >
-            <ClassroomSet position={[0, 0.16, -5]} />
-            <ComputerLabSet position={[0, 3.62, -4]} />
+            <LoungeFurnitureSet position={[-3.2, 0.16, -2]} rotationY={Math.PI / 2} />
+            <LoungeFurnitureSet position={[-3.2, 3.62, -2]} rotationY={Math.PI / 2} />
           </EnterableBuildingShell>
         </group>
 
-        {/* Pass-through arch at junction of Main Wing & Extension Wing */}
-        <mesh position={[mainW / 2 - extW / 2, 0.1, mainL / 2]} material={MAT_FLOOR_GRANITE}>
-          <boxGeometry args={[6.0, 0.16, 1.5]} />
+        {/* Pass-through floor bridge at junction of Main Wing & Extension Wing */}
+        <mesh position={[junctionX, 0.08, mainL / 2]} material={MAT_FLOOR_GRANITE}>
+          <boxGeometry args={[5.4, 0.16, 1.8]} />
         </mesh>
 
         {[1, 2, 3].map((f) => (
@@ -759,12 +762,12 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <primitive object={windowMaterial} attach="material" />
         </mesh>
 
-        {/* Boom Barriers across entry/exit lanes */}
-        <mesh position={[-4, 1.0, 0]} rotation={[0, 0, 0]}>
+        {/* Boom Barriers across entry/exit lanes (non-colliding so players never snag at gates) */}
+        <mesh position={[-4, 1.0, 0]} rotation={[0, 0, 0]} userData={{ noCollide: true }}>
           <boxGeometry args={[7, 0.15, 0.15]} />
           <meshStandardMaterial color="#ef4444" roughness={0.4} />
         </mesh>
-        <mesh position={[4, 1.0, 0]} rotation={[0, 0, 0]}>
+        <mesh position={[4, 1.0, 0]} rotation={[0, 0, 0]} userData={{ noCollide: true }}>
           <boxGeometry args={[7, 0.15, 0.15]} />
           <meshStandardMaterial color="#ef4444" roughness={0.4} />
         </mesh>
@@ -934,8 +937,8 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <boxGeometry args={[2.2, 1.4, 0.1]} />
           <primitive object={windowMaterial} attach="material" />
         </mesh>
-        {/* Boom Barrier */}
-        <mesh position={[-0.5, 1.0, 0]} rotation={[0, 0, 0]}>
+        {/* Boom Barrier (non-colliding) */}
+        <mesh position={[-0.5, 1.0, 0]} rotation={[0, 0, 0]} userData={{ noCollide: true }}>
           <boxGeometry args={[11, 0.18, 0.18]} />
           <meshStandardMaterial color="#dc2626" />
         </mesh>

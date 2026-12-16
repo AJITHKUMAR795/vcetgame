@@ -181,12 +181,12 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
         // Side-by-side stairwell openings prevent vertical headroom clashes between Flight 1 and Flight 2
         const westOpening =
           fi === 0
-            ? { x: -1.8, z: -10.5, w: 3.32, l: 7.0 }
-            : { x: 2.0, z: -10.5, w: 3.32, l: 7.0 };
+            ? { x: -1.8, z: -10.5, w: 3.56, l: 7.4 }
+            : { x: 2.0, z: -10.5, w: 3.56, l: 7.4 };
         const eastOpening =
           fi === 0
-            ? { x: -2.0, z: 10.5, w: 3.32, l: 7.0 }
-            : { x: 1.8, z: 10.5, w: 3.32, l: 7.0 };
+            ? { x: -2.0, z: 10.5, w: 3.56, l: 7.4 }
+            : { x: 1.8, z: 10.5, w: 3.56, l: 7.4 };
 
         return (
           <group key={`main-floor-${fi}`}>
@@ -235,8 +235,8 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
       />
       <StairwellGuardrail
         position={[-25.8, 3.62, -10.5]}
-        width={3.36}
-        length={7.04}
+        width={3.6}
+        length={7.4}
         openEnd="north"
       />
       <WalkableStaircase
@@ -249,8 +249,8 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
       />
       <StairwellGuardrail
         position={[-22.0, 7.12, -10.5]}
-        width={3.36}
-        length={7.04}
+        width={3.6}
+        length={7.4}
         openEnd="south"
       />
 
@@ -264,8 +264,8 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
       />
       <StairwellGuardrail
         position={[22.0, 3.62, 10.5]}
-        width={3.36}
-        length={7.04}
+        width={3.6}
+        length={7.4}
         openEnd="north"
       />
       <WalkableStaircase
@@ -278,8 +278,8 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
       />
       <StairwellGuardrail
         position={[25.8, 7.12, 10.5]}
-        width={3.36}
-        length={7.04}
+        width={3.6}
+        length={7.4}
         openEnd="south"
       />
 

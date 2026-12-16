@@ -78,13 +78,14 @@ interface WallWithDoorwayProps {
   doorWidth?: number;
   doorHeight?: number;
   doorOffset?: number;
+  doorOffsets?: number[];
   material: THREE.Material;
   castShadow?: boolean;
   receiveShadow?: boolean;
 }
 
 /**
- * Wall segment with a centered (or offset) pass-through doorway opening.
+ * Wall segment with one or more pass-through doorway openings.
  */
 export const WallWithDoorway: React.FC<WallWithDoorwayProps> = ({
   position,
@@ -95,6 +96,7 @@ export const WallWithDoorway: React.FC<WallWithDoorwayProps> = ({
   doorWidth = 4.4,
   doorHeight = 3.2,
   doorOffset = 0,
+  doorOffsets,
   material,
   castShadow = true,
   receiveShadow = true,
@@ -116,44 +118,53 @@ export const WallWithDoorway: React.FC<WallWithDoorwayProps> = ({
     );
   }
 
-  const doorMinX = doorOffset - clampedDoorW / 2;
-  const doorMaxX = doorOffset + clampedDoorW / 2;
-  const leftW = Math.max(0, doorMinX - -length / 2);
-  const rightW = Math.max(0, length / 2 - doorMaxX);
+  const rawOffsets = doorOffsets && doorOffsets.length > 0 ? doorOffsets : [doorOffset];
+  const openings = [...rawOffsets]
+    .map((off) => ({
+      min: Math.max(-length / 2, off - clampedDoorW / 2),
+      max: Math.min(length / 2, off + clampedDoorW / 2),
+    }))
+    .filter((o) => o.max - o.min > 0.4)
+    .sort((a, b) => a.min - b.min);
+
+  const solidSpans: { center: number; width: number }[] = [];
+  let cursor = -length / 2;
+  for (const op of openings) {
+    if (op.min - cursor > 0.05) {
+      solidSpans.push({ center: (cursor + op.min) / 2, width: op.min - cursor });
+    }
+    cursor = Math.max(cursor, op.max);
+  }
+  if (length / 2 - cursor > 0.05) {
+    solidSpans.push({ center: (cursor + length / 2) / 2, width: length / 2 - cursor });
+  }
   const lintelH = Math.max(0, height - clampedDoorH);
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      {leftW > 0.05 && (
+      {solidSpans.map((span, idx) => (
         <mesh
-          position={[-length / 2 + leftW / 2, height / 2, 0]}
+          key={`wall-span-${idx}`}
+          position={[span.center, height / 2, 0]}
           material={material}
           castShadow={castShadow}
           receiveShadow={receiveShadow}
         >
-          <boxGeometry args={[leftW, height, thickness]} />
+          <boxGeometry args={[span.width, height, thickness]} />
         </mesh>
-      )}
-      {rightW > 0.05 && (
-        <mesh
-          position={[length / 2 - rightW / 2, height / 2, 0]}
-          material={material}
-          castShadow={castShadow}
-          receiveShadow={receiveShadow}
-        >
-          <boxGeometry args={[rightW, height, thickness]} />
-        </mesh>
-      )}
-      {lintelH > 0.05 && (
-        <mesh
-          position={[doorOffset, clampedDoorH + lintelH / 2, 0]}
-          material={material}
-          castShadow={castShadow}
-          receiveShadow={receiveShadow}
-        >
-          <boxGeometry args={[clampedDoorW, lintelH, thickness]} />
-        </mesh>
-      )}
+      ))}
+      {lintelH > 0.05 &&
+        openings.map((op, idx) => (
+          <mesh
+            key={`wall-lintel-${idx}`}
+            position={[(op.min + op.max) / 2, clampedDoorH + lintelH / 2, 0]}
+            material={material}
+            castShadow={castShadow}
+            receiveShadow={receiveShadow}
+          >
+            <boxGeometry args={[op.max - op.min, lintelH, thickness]} />
+          </mesh>
+        ))}
     </group>
   );
 };
@@ -270,7 +281,7 @@ export const WalkableStaircase: React.FC<WalkableStaircaseProps> = ({
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      {/* Smooth Flush Walkable Ramp Core (extends slightly into bottom & top slabs) */}
+      {/* Smooth Flush Walkable Ramp Core aligned cleanly with bottom & top slabs */}
       <mesh
         position={[0, rampCenterY, rampCenterZ]}
         rotation={[angle, 0, 0]}
@@ -278,7 +289,7 @@ export const WalkableStaircase: React.FC<WalkableStaircaseProps> = ({
         castShadow
         receiveShadow
       >
-        <boxGeometry args={[width - 0.04, rampThickness, rampLen + 0.34]} />
+        <boxGeometry args={[width - 0.04, rampThickness, rampLen + 0.08]} />
       </mesh>
 
       {/* Architectural Dark Steel Side Stringer Beams */}
@@ -565,6 +576,7 @@ interface EnterableShellProps {
   lowerBandHeight?: number;
   floorMaterial?: THREE.Material;
   doors?: { north?: boolean; south?: boolean; east?: boolean; west?: boolean };
+  southDoorOffsets?: number[];
   doorWidth?: number;
   hasStaircase?: boolean;
   stairPos?: [number, number];
@@ -588,6 +600,7 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
   lowerBandHeight,
   floorMaterial = MAT_FLOOR_GRANITE,
   doors = { south: true, north: true },
+  southDoorOffsets,
   doorWidth = 4.6,
   hasStaircase = true,
   stairPos,
@@ -601,7 +614,7 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
   const sx = stairPos ? stairPos[0] : width * 0.28;
   const sz = stairPos ? stairPos[1] : 0;
   const stairOpening = hasStaircase
-    ? { x: sx, z: sz, w: 3.3, l: 6.4 }
+    ? { x: sx, z: sz, w: 3.6, l: 7.2 }
     : undefined;
 
   const getMatForHeight = (midY: number) =>
@@ -622,6 +635,7 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
         thickness={wallThickness}
         doorWidth={doors.south ? doorWidth : 0}
         doorHeight={3.2}
+        doorOffsets={doors.south ? southDoorOffsets : undefined}
         material={getMatForHeight(activeWalkH / 2)}
       />
       <WallWithDoorway

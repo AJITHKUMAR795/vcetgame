@@ -209,7 +209,7 @@ export class CampusCollider {
         );
         if (wallHit && wallHit.distance < earliestHitDist) {
           const ny = wallHit.face ? Math.abs(wallHit.face.normal.y) : 0;
-          if (ny < 0.55) {
+          if (ny < 0.48) {
             earliestHitDist = wallHit.distance;
             if (wallHit.face?.normal) {
               hitNx = wallHit.face.normal.x;
@@ -221,15 +221,6 @@ export class CampusCollider {
 
       if (earliestHitDist < stepLen + radius * 0.75) {
         const safeAdvance = Math.max(0, earliestHitDist - radius * 0.9);
-        const clampX = prevX + _stepRayDir.x * safeAdvance;
-        const clampZ = prevZ + _stepRayDir.z * safeAdvance;
-        segment.start.x = clampX;
-        segment.end.x = clampX;
-        segment.start.z = clampZ;
-        segment.end.z = clampZ;
-        blockedHorizontally = true;
-
-        // Slide horizontal velocity cleanly along wall normal
         let nx = hitNx;
         let nz = hitNz;
         if (nx * desiredStepDx + nz * desiredStepDz > 0) {
@@ -237,15 +228,37 @@ export class CampusCollider {
           nz = -nz;
         }
         const nLen = Math.hypot(nx, nz);
-        if (nLen > 1e-5) {
+
+        let targetX = prevX + _stepRayDir.x * safeAdvance;
+        let targetZ = prevZ + _stepRayDir.z * safeAdvance;
+
+        // Slide the remaining step along the wall tangent instead of freezing on oblique contact
+        const remRatio = Math.max(0, 1 - safeAdvance / stepLen);
+        if (nLen > 1e-5 && remRatio > 1e-4) {
           nx /= nLen;
           nz /= nLen;
+          let remDx = desiredStepDx * remRatio;
+          let remDz = desiredStepDz * remRatio;
+          const intoWall = remDx * nx + remDz * nz;
+          if (intoWall < 0) {
+            remDx -= intoWall * nx;
+            remDz -= intoWall * nz;
+          }
+          targetX += remDx;
+          targetZ += remDz;
+
           const vn = velocity.x * nx + velocity.z * nz;
           if (vn < 0) {
             velocity.x -= vn * nx;
             velocity.z -= vn * nz;
           }
         }
+
+        segment.start.x = targetX;
+        segment.end.x = targetX;
+        segment.start.z = targetZ;
+        segment.end.z = targetZ;
+        blockedHorizontally = true;
       }
     }
 

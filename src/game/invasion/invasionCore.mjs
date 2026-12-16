@@ -160,6 +160,34 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       continue;
     }
 
+    if (b.id === 'vcet-l-block') {
+      const mainW = 52;
+      const mainL = 16;
+      const extW = 14;
+      const extL = 18;
+      const jx = mainW / 2 - extW / 2;
+      const t = 0.75;
+      addWallWithDoorway(obstacles, `${b.id}-m-n`, cx, cz, 0, -(mainL / 2 - 0.3), mainW, t, 5.0, h, rotY, false, 3.2);
+      addWallWithDoorway(obstacles, `${b.id}-m-w`, cx, cz, -(mainW / 2 - 0.3), 0, mainL, t, 5.0, h, rotY, true, 3.2);
+      addRotatedWall(obstacles, `${b.id}-m-e`, cx, cz, mainW / 2 - 0.3, 0, t, mainL, h, rotY, 'building', 0);
+      // South wall with dual doorways at x = 0 and x = jx (19) matching southDoorOffsets={[0, 19]}
+      addRotatedWall(obstacles, `${b.id}-m-s-w`, cx, cz, -14.25, mainL / 2 - 0.3, 23.5, t, h, rotY, 'building', 0);
+      addRotatedWall(obstacles, `${b.id}-m-s-m`, cx, cz, 9.5, mainL / 2 - 0.3, 14.0, t, h, rotY, 'building', 0);
+      addRotatedWall(obstacles, `${b.id}-m-s-e`, cx, cz, 23.75, mainL / 2 - 0.3, 4.5, t, h, rotY, 'building', 0);
+      addRotatedWall(obstacles, `${b.id}-m-s-l1`, cx, cz, 0, mainL / 2 - 0.3, 5.0, t, h, rotY, 'building', 3.2);
+      addRotatedWall(obstacles, `${b.id}-m-s-l2`, cx, cz, jx, mainL / 2 - 0.3, 5.0, t, h, rotY, 'building', 3.2);
+      addRotatedWall(obstacles, `${b.id}-m-f1`, cx, cz, 0, 0, mainW - 0.6, mainL - 0.6, 3.62, rotY, 'building', 3.38);
+
+      const ex = cx + jx;
+      const ez = cz + mainL / 2 + extL / 2;
+      addWallWithDoorway(obstacles, `${b.id}-e-n`, ex, ez, 0, -(extL / 2 - 0.3), extW, t, 5.0, h, rotY, false, 3.2);
+      addWallWithDoorway(obstacles, `${b.id}-e-s`, ex, ez, 0, extL / 2 - 0.3, extW, t, 5.0, h, rotY, false, 3.2);
+      addWallWithDoorway(obstacles, `${b.id}-e-w`, ex, ez, -(extW / 2 - 0.3), 0, extL, t, 5.0, h, rotY, true, 3.2);
+      addRotatedWall(obstacles, `${b.id}-e-e`, ex, ez, extW / 2 - 0.3, 0, t, extL, h, rotY, 'building', 0);
+      addRotatedWall(obstacles, `${b.id}-e-f1`, ex, ez, 0, 0, extW - 0.6, extL - 0.6, 3.62, rotY, 'building', 3.38);
+      continue;
+    }
+
     const enterableIds = new Set([
       'vcet-it-park',
       'vcet-civil-mech-block',
@@ -169,7 +197,6 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       'vet-arts-science',
       'vcet-student-lounge',
       'vcet-generator-room',
-      'vcet-l-block',
     ]);
 
     if (enterableIds.has(b.id)) {

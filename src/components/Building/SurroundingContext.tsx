@@ -12,9 +12,9 @@ export const SurroundingContext: React.FC<SurroundingContextProps> = ({
 }) => {
   return (
     <group>
-      {/* 1. Vellalar College For Women (East Neighbor with elongated academic blocks) */}
-      <group position={[130, 0, -50]}>
-        <mesh position={[0, 7, 0]} castShadow receiveShadow>
+      {/* 1. Vellalar College For Women (Placed safely outside playable arena perimeter, non-colliding backdrop) */}
+      <group position={[185, 0, -50]}>
+        <mesh position={[0, 7, 0]} castShadow receiveShadow userData={{ noCollide: true }}>
           <boxGeometry args={[65, 14, 130]} />
           <meshStandardMaterial color="#475569" transparent opacity={0.3} roughness={0.9} />
         </mesh>
@@ -27,9 +27,9 @@ export const SurroundingContext: React.FC<SurroundingContextProps> = ({
         )}
       </group>
 
-      {/* 3. Bharathi Vidya Bhavan Hr. Mat. School (North-East Neighbor) */}
-      <group position={[60, 0, -180]}>
-        <mesh position={[0, 6, 0]} castShadow receiveShadow>
+      {/* 3. Bharathi Vidya Bhavan Hr. Mat. School (Placed north outside Girls Hostel & arena bounds, non-colliding backdrop) */}
+      <group position={[65, 0, -242]}>
+        <mesh position={[0, 6, 0]} castShadow receiveShadow userData={{ noCollide: true }}>
           <boxGeometry args={[85, 12, 55]} />
           <meshStandardMaterial color="#475569" transparent opacity={0.3} roughness={0.9} />
         </mesh>
