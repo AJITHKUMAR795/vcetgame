@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Crosshair, RotateCw, Zap } from 'lucide-react';
+import { ArrowUp, Crosshair, Focus, RotateCw, Zap } from 'lucide-react';
 import { useGame } from './GameContext';
 import { PLAYER_PHYSICS } from '../player/physics';
+import { WEAPONS } from '../weapons/weaponsConfig';
 import { soundEngine } from '../audio/SoundEngine';
 
 const JOYSTICK_MAX_RADIUS = 46;
@@ -27,6 +28,9 @@ export const MobileControls: React.FC = () => {
     triggerMobileShotRef,
     settings,
     reloadWeapon,
+    isScoped,
+    isScopedRef,
+    toggleScoped,
   } = useGame();
 
   const [joystickUi, setJoystickUi] = useState<{
@@ -83,7 +87,8 @@ export const MobileControls: React.FC = () => {
   if (!isVisible) return null;
 
   const applyLookDelta = (dx: number, dy: number, scale = 1) => {
-    const sens = 0.0046 * settingsRef.current.mouseSensitivity * scale;
+    const scopeScale = isScopedRef.current ? 0.48 : 1.0;
+    const sens = 0.0046 * settingsRef.current.mouseSensitivity * scale * scopeScale;
     const t = playerTransformRef.current;
     t.yaw -= dx * sens;
     t.pitch = Math.max(
@@ -350,6 +355,26 @@ export const MobileControls: React.FC = () => {
 
       {/* Right-Side Ergonomic Action Buttons */}
       <div className="fixed right-3 bottom-3 sm:right-5 sm:bottom-5 pointer-events-none flex items-end gap-2.5 sm:gap-3">
+        {/* Rifle Scope Toggle Button (when Vanguard AR-15 Rifle is equipped) */}
+        {WEAPONS[playerStats.activeWeaponId].hasScope && (
+          <button
+            type="button"
+            onTouchStart={(e) => {
+              e.stopPropagation();
+              soundEngine.warmup();
+              toggleScoped();
+            }}
+            className={`pointer-events-auto touch-none w-11 h-11 sm:w-12 sm:h-12 mb-0.5 sm:mb-1 rounded-full border flex flex-col items-center justify-center shadow-xl backdrop-blur-md transition ${
+              isScoped
+                ? 'bg-cyan-400 text-slate-950 border-white shadow-cyan-500/40'
+                : 'bg-slate-950/85 border-cyan-400/70 text-cyan-300'
+            }`}
+          >
+            <Focus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <span className="text-[8px] font-black uppercase mt-0.5">2.2x</span>
+          </button>
+        )}
+
         {/* Reload Button */}
         <button
           type="button"

@@ -6,9 +6,13 @@ import { SolarState } from '@/utils/solarTime';
 
 interface CampusLightingProps {
   solarState: SolarState;
+  shadowMapSize?: number;
 }
 
-export const CampusLighting: React.FC<CampusLightingProps> = ({ solarState }) => {
+export const CampusLighting: React.FC<CampusLightingProps> = ({
+  solarState,
+  shadowMapSize = 1024,
+}) => {
   const isNight = solarState.isNight;
 
   return (
@@ -66,8 +70,8 @@ export const CampusLighting: React.FC<CampusLightingProps> = ({ solarState }) =>
         intensity={isNight ? 0.45 : solarState.sunIntensity}
         color={isNight ? '#bfdbfe' : solarState.sunColor}
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        shadow-mapSize-width={shadowMapSize}
+        shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={10}
         shadow-camera-far={450}
         shadow-camera-left={-180}

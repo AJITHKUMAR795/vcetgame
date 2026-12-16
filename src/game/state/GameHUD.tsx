@@ -137,6 +137,88 @@ const DynamicCrosshair: React.FC<{ isReloading: boolean }> = ({ isReloading }) =
   );
 };
 
+const ScopeReticleOverlay: React.FC = () => {
+  const { hitmarkerRef } = useGame();
+  const hitmarkerBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    const tick = (now: number) => {
+      if (hitmarkerBoxRef.current) {
+        const elapsed = now - hitmarkerRef.current.triggeredAt;
+        if (hitmarkerRef.current.triggeredAt > 0 && elapsed < 190) {
+          const alpha = 1 - elapsed / 190;
+          const isHead = hitmarkerRef.current.isHeadshot;
+          const scale = isHead ? 1.25 - (elapsed / 190) * 0.2 : 1.0;
+          hitmarkerBoxRef.current.style.opacity = String(alpha);
+          hitmarkerBoxRef.current.style.transform = `translate(-50%, -50%) scale(${scale})`;
+          hitmarkerBoxRef.current.style.color = isHead ? '#ef4444' : '#ffffff';
+        } else {
+          hitmarkerBoxRef.current.style.opacity = '0';
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [hitmarkerRef]);
+
+  return (
+    <div className="fixed inset-0 pointer-events-none flex items-center justify-center">
+      {/* Darkened peripheral lens shroud outside circular optic */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(circle at center, transparent 27%, rgba(2, 6, 23, 0.72) 33%, rgba(2, 6, 23, 0.96) 52%)',
+        }}
+      />
+
+      {/* Circular Tactical 2.2x Scope Lens */}
+      <div className="relative w-[min(70vmin,520px)] h-[min(70vmin,520px)] rounded-full border-2 border-slate-900 ring-1 ring-cyan-400/45 shadow-[inset_0_0_48px_rgba(2,6,23,0.9)]">
+        {/* Horizontal & Vertical Hairlines */}
+        <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-slate-950/85" />
+        <span className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1px] bg-slate-950/85" />
+
+        {/* Illuminated Cyan Center Cross & Precision Dot */}
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-[1.5px] bg-cyan-300/65" />
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-16 w-[1.5px] bg-cyan-300/65" />
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
+
+        {/* Stadia Mil-Dot Ticks */}
+        {[-24, -14, 14, 24].map((offset) => (
+          <React.Fragment key={`mil-${offset}`}>
+            <span
+              className="absolute left-1/2 -translate-x-1/2 w-2 h-[1px] bg-cyan-200/75"
+              style={{ top: `calc(50% + ${offset}%)` }}
+            />
+            <span
+              className="absolute top-1/2 -translate-y-1/2 h-2 w-[1px] bg-cyan-200/75"
+              style={{ left: `calc(50% + ${offset}%)` }}
+            />
+          </React.Fragment>
+        ))}
+
+        {/* Hitmarker X inside Scope */}
+        <div
+          ref={hitmarkerBoxRef}
+          className="absolute left-1/2 top-1/2 w-8 h-8 opacity-0 pointer-events-none"
+        >
+          <span className="absolute left-1/2 top-1/2 w-3 h-0.5 bg-current rounded-full -translate-x-[115%] -translate-y-[115%] rotate-45 shadow-[0_0_6px_currentColor]" />
+          <span className="absolute left-1/2 top-1/2 w-3 h-0.5 bg-current rounded-full translate-x-[15%] -translate-y-[115%] -rotate-45 shadow-[0_0_6px_currentColor]" />
+          <span className="absolute left-1/2 top-1/2 w-3 h-0.5 bg-current rounded-full -translate-x-[115%] translate-y-[15%] -rotate-45 shadow-[0_0_6px_currentColor]" />
+          <span className="absolute left-1/2 top-1/2 w-3 h-0.5 bg-current rounded-full translate-x-[15%] translate-y-[15%] rotate-45 shadow-[0_0_6px_currentColor]" />
+        </div>
+
+        {/* Optic Telemetry Tag */}
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-slate-950/80 border border-cyan-500/35 text-[9px] font-mono font-bold tracking-widest text-cyan-300">
+          2.2x OPTIC • [RMB / Q] EXIT
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const DamageVignette: React.FC<{ health: number; isAlive: boolean }> = ({
   health,
   isAlive,
@@ -285,7 +367,13 @@ const WeaponAmmoHUD: React.FC<{ compact?: boolean }> = ({ compact = false }) => 
                   {compact ? 'EMPTY' : 'EMPTY • PRESS [R] TO RELOAD'}
                 </span>
               ) : (
-                <span>{compact ? 'Ready' : '[R] Reload • [LMB / F] Fire'}</span>
+                <span>
+                  {compact
+                    ? 'Ready'
+                    : activeWeapon.hasScope
+                    ? '[R] Reload • [RMB/Q] Scope'
+                    : '[R] Reload • [LMB/F] Fire'}
+                </span>
               )}
             </div>
           </div>
@@ -342,6 +430,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     isScoreboardOpen,
     setIsScoreboardOpen,
     isColliderReady,
+    isScoped,
     isDebugCoordsEnabled,
     debugCoords,
     floatingDamageNumbers,
@@ -789,11 +878,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Center Dynamic Crosshair (when active) OR Pause / Settings Menu */}
+      {/* Center Dynamic Crosshair / Scope Lens (when active) OR Pause / Settings Menu */}
       {showPlayHud ? (
-        playerStats.isAlive && !isScoreboardOpen && (
+        playerStats.isAlive &&
+        !isScoreboardOpen &&
+        (isScoped && WEAPONS[playerStats.activeWeaponId].hasScope ? (
+          <ScopeReticleOverlay />
+        ) : (
           <DynamicCrosshair isReloading={playerStats.isReloading} />
-        )
+        ))
       ) : (
         !isScoreboardOpen && (
           <div className="fixed inset-0 z-40 overflow-y-auto flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-[2px]">
@@ -841,6 +934,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <div>
                       <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">LMB / F</kbd>{' '}
                       Shoot (Hold Auto)
+                    </div>
+                    <div>
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">RMB / Q</kbd>{' '}
+                      Rifle Scope (ADS)
                     </div>
                     <div>
                       <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-100 font-mono">Shift</kbd>{' '}

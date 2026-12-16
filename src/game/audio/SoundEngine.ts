@@ -263,6 +263,67 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.26);
   }
+
+  playScopeToggle(scoped: boolean): void {
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(scoped ? 580 : 860, now);
+    osc.frequency.exponentialRampToValueAtTime(scoped ? 920 : 480, now + 0.035);
+
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.045);
+  }
+
+  playGlassHit(shattered: boolean, distanceAttenuation = 1): void {
+    const audio = this.ensureContext();
+    if (!audio || !this.noiseBuffer) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+    const scale = Math.max(0.08, Math.min(1, distanceAttenuation));
+
+    // Crystalline high-frequency ping / crack
+    const ping = ctx.createOscillator();
+    const pingGain = ctx.createGain();
+    ping.type = 'triangle';
+    ping.frequency.setValueAtTime(shattered ? 2450 : 3100, now);
+    ping.frequency.exponentialRampToValueAtTime(shattered ? 950 : 1800, now + (shattered ? 0.14 : 0.055));
+
+    pingGain.gain.setValueAtTime((shattered ? 0.24 : 0.15) * scale, now);
+    pingGain.gain.exponentialRampToValueAtTime(0.001, now + (shattered ? 0.15 : 0.06));
+
+    ping.connect(pingGain);
+    pingGain.connect(out);
+    ping.start(now);
+    ping.stop(now + (shattered ? 0.16 : 0.065));
+
+    // Bright glass shard noise burst
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(shattered ? 2800 : 4200, now);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime((shattered ? 0.34 : 0.14) * scale, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + (shattered ? 0.26 : 0.07));
+
+    noise.connect(hp);
+    hp.connect(noiseGain);
+    noiseGain.connect(out);
+    noise.start(now);
+    noise.stop(now + (shattered ? 0.28 : 0.08));
+  }
 }
 
 export const soundEngine = new SoundEngine();

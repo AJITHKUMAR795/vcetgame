@@ -16,6 +16,8 @@ const _pushDir = new THREE.Vector3();
 const _normal = new THREE.Vector3();
 const _probeSeg = new THREE.Line3();
 const _stepRayDir = new THREE.Vector3();
+const _instMat = new THREE.Matrix4();
+const _worldInstMat = new THREE.Matrix4();
 
 export class CampusCollider {
   readonly geometry: THREE.BufferGeometry;
@@ -61,16 +63,29 @@ export class CampusCollider {
       const posAttr = raw.getAttribute('position');
       if (!posAttr || posAttr.count === 0) return;
 
-      // Normalize every geometry to non-indexed position-only world space
-      const normalized = raw.index ? raw.toNonIndexed() : raw.clone();
-      for (const attrName of Object.keys(normalized.attributes)) {
+      // Normalize every geometry to non-indexed position-only local template
+      const basePosOnly = raw.index ? raw.toNonIndexed() : raw.clone();
+      for (const attrName of Object.keys(basePosOnly.attributes)) {
         if (attrName !== 'position') {
-          normalized.deleteAttribute(attrName);
+          basePosOnly.deleteAttribute(attrName);
         }
       }
-      normalized.morphAttributes = {};
-      normalized.applyMatrix4(obj.matrixWorld);
-      geometries.push(normalized);
+      basePosOnly.morphAttributes = {};
+
+      if (obj instanceof THREE.InstancedMesh) {
+        const count = obj.count;
+        for (let i = 0; i < count; i++) {
+          obj.getMatrixAt(i, _instMat);
+          _worldInstMat.multiplyMatrices(obj.matrixWorld, _instMat);
+          const instGeo = basePosOnly.clone();
+          instGeo.applyMatrix4(_worldInstMat);
+          geometries.push(instGeo);
+        }
+        basePosOnly.dispose();
+      } else {
+        basePosOnly.applyMatrix4(obj.matrixWorld);
+        geometries.push(basePosOnly);
+      }
     });
 
     if (geometries.length === 0) {
@@ -125,6 +140,7 @@ export class CampusCollider {
     _capsulePoint.set(pos[0], pos[1] + probeHeight, pos[2]);
 
     for (let iter = 0; iter < 2; iter++) {
+      let pushed = false;
       _box.makeEmpty();
       _box.expandByPoint(_capsulePoint);
       _box.expandByScalar(radius + 0.05);
@@ -154,6 +170,7 @@ export class CampusCollider {
             const depth = radius - dist;
             _capsulePoint.x += _pushDir.x * depth;
             _capsulePoint.z += _pushDir.z * depth;
+            pushed = true;
 
             _box.makeEmpty();
             _box.expandByPoint(_capsulePoint);
@@ -162,6 +179,7 @@ export class CampusCollider {
           return false;
         },
       });
+      if (!pushed) break;
     }
 
     return [_capsulePoint.x, pos[1], _capsulePoint.z];
@@ -264,6 +282,7 @@ export class CampusCollider {
 
     const iterations = 4;
     for (let iter = 0; iter < iterations; iter++) {
+      let anyOverlap = false;
       _box.makeEmpty();
       _box.expandByPoint(segment.start);
       _box.expandByPoint(segment.end);
@@ -278,6 +297,7 @@ export class CampusCollider {
             _capsulePoint
           );
           if (dist >= radius) return false;
+          anyOverlap = true;
 
           const depth = radius - dist;
           if (dist < 1e-6) {
@@ -335,6 +355,7 @@ export class CampusCollider {
           return false;
         },
       });
+      if (!anyOverlap) break;
     }
 
     // Stair / curb step-up assist when horizontal motion was stopped by a low ledge

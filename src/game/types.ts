@@ -41,6 +41,16 @@ export interface WeaponConfig {
   spread: number;
   recoilKick: number;
   color: string;
+  hasScope?: boolean;
+  scopeFov?: number;
+  scopeSpread?: number;
+}
+
+export interface WindowUpdateEvent {
+  windowId: string;
+  hits: number;
+  hitPoint?: Vec3;
+  shooterId?: string;
 }
 
 export interface PlayerTransform {

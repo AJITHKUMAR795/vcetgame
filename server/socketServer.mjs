@@ -164,6 +164,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
       scoreLimit,
       teamScores: { alpha: 0, omega: 0 },
       players: new Map(),
+      windowHits: {},
       nextMatchTimer: null,
       invasion: normalizedMode === 'invasion' ? createInvasionState(1) : null,
     };
@@ -366,6 +367,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
     room.matchEndsAt = now + matchDurationMs;
     room.nextMatchAt = null;
     room.teamScores = { alpha: 0, omega: 0 };
+    room.windowHits = {};
 
     let idx = 0;
     for (const player of room.players.values()) {
@@ -398,6 +400,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
     io.to(room.id).emit('match:started', {
       match: buildMatchSnapshot(room),
       players: Array.from(room.players.values()),
+      windowHits: room.windowHits,
     });
   }
 
@@ -508,6 +511,7 @@ export function attachMultiplayerServer(httpServer, options = {}) {
         tickRateHz: TICK_RATE_HZ,
         match: buildMatchSnapshot(room),
         players: Array.from(room.players.values()),
+        windowHits: room.windowHits || {},
       });
 
       socket.to(room.id).emit('player:joined', player);
@@ -728,6 +732,28 @@ export function attachMultiplayerServer(httpServer, options = {}) {
           team: 'omega',
         });
       }
+    });
+
+    socket.on('window:hit', (payload = {}) => {
+      if (!currentRoomId) return;
+      const room = rooms.get(currentRoomId);
+      const attacker = room?.players.get(socket.id);
+      if (!room || !attacker || room.phase !== 'playing' || !attacker.isAlive) return;
+      if (typeof payload.windowId !== 'string' || !payload.windowId.trim()) return;
+      if (Object.keys(room.windowHits).length > 1000 && !(payload.windowId in room.windowHits)) return;
+
+      const wid = payload.windowId.slice(0, 96);
+      const prevHits = Number(room.windowHits[wid] || 0);
+      if (prevHits >= 3) return;
+      const nextHits = Math.min(3, prevHits + 1);
+      room.windowHits[wid] = nextHits;
+
+      io.to(room.id).emit('window:updated', {
+        windowId: wid,
+        hits: nextHits,
+        hitPoint: Array.isArray(payload.hitPoint) ? payload.hitPoint.slice(0, 3) : undefined,
+        shooterId: socket.id,
+      });
     });
 
     socket.on('ping:check', (clientTime, ack) => {

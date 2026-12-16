@@ -100,6 +100,19 @@ interface GameContextValue {
   registerRemoteHitbox: (mesh: THREE.Mesh) => void;
   unregisterRemoteHitbox: (mesh: THREE.Mesh) => void;
 
+  breakableGlassMeshesRef: React.MutableRefObject<Set<THREE.Mesh>>;
+  registerBreakableGlass: (mesh: THREE.Mesh) => void;
+  unregisterBreakableGlass: (mesh: THREE.Mesh) => void;
+  windowHitsRef: React.MutableRefObject<Map<string, number>>;
+  getWindowHits: (windowId: string) => number;
+  damageWindow: (windowId: string, hitPoint: Vec3) => number;
+  subscribeWindowHits: (listener: (windowId: string | null) => void) => () => void;
+
+  isScoped: boolean;
+  isScopedRef: React.MutableRefObject<boolean>;
+  setScoped: (scoped: boolean) => void;
+  toggleScoped: () => void;
+
   crosshairSpreadRef: React.MutableRefObject<{
     moveSpread: number;
     fireBloom: number;
@@ -325,6 +338,12 @@ export const GameProvider: React.FC<{
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const campusColliderRef = useRef<CampusCollider | null>(null);
   const remoteHitboxMeshesRef = useRef<Set<THREE.Mesh>>(new Set());
+  const breakableGlassMeshesRef = useRef<Set<THREE.Mesh>>(new Set());
+  const windowHitsRef = useRef<Map<string, number>>(new Map());
+  const windowListenersRef = useRef<Set<(windowId: string | null) => void>>(new Set());
+  const offlineMatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isScoped, setIsScopedState] = useState<boolean>(false);
+  const isScopedRef = useRef<boolean>(false);
   const offlineInvasionRef = useRef<InvasionWaveState | null>(null);
   const offlineRespawnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerStatsRef = useRef<PlayerStats>(playerStats);
@@ -403,6 +422,70 @@ export const GameProvider: React.FC<{
     remoteHitboxMeshesRef.current.delete(mesh);
   }, []);
 
+  const registerBreakableGlass = useCallback((mesh: THREE.Mesh) => {
+    breakableGlassMeshesRef.current.add(mesh);
+  }, []);
+
+  const unregisterBreakableGlass = useCallback((mesh: THREE.Mesh) => {
+    breakableGlassMeshesRef.current.delete(mesh);
+  }, []);
+
+  const subscribeWindowHits = useCallback((listener: (windowId: string | null) => void) => {
+    windowListenersRef.current.add(listener);
+    return () => {
+      windowListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const notifyWindowListeners = useCallback((windowId: string | null) => {
+    windowListenersRef.current.forEach((cb) => cb(windowId));
+  }, []);
+
+  const getWindowHits = useCallback((windowId: string): number => {
+    return windowHitsRef.current.get(windowId) || 0;
+  }, []);
+
+  const resetAllWindows = useCallback(() => {
+    windowHitsRef.current.clear();
+    notifyWindowListeners(null);
+  }, [notifyWindowListeners]);
+
+  const damageWindow = useCallback(
+    (windowId: string, hitPoint: Vec3): number => {
+      const prev = windowHitsRef.current.get(windowId) || 0;
+      if (prev >= 3) return 3;
+      const next = Math.min(3, prev + 1);
+      windowHitsRef.current.set(windowId, next);
+      notifyWindowListeners(windowId);
+      if (networkManager.getStatus() === 'connected') {
+        networkManager.sendWindowHit(windowId, hitPoint);
+      }
+      return next;
+    },
+    [notifyWindowListeners]
+  );
+
+  const setScoped = useCallback(
+    (scoped: boolean) => {
+      const canScope =
+        scoped &&
+        mode === 'game' &&
+        matchPhase === 'playing' &&
+        playerStatsRef.current.isAlive &&
+        !playerStatsRef.current.isReloading &&
+        Boolean(WEAPONS[playerStatsRef.current.activeWeaponId].hasScope);
+      if (isScopedRef.current === canScope) return;
+      isScopedRef.current = canScope;
+      setIsScopedState(canScope);
+      soundEngine.playScopeToggle(canScope);
+    },
+    [mode, matchPhase]
+  );
+
+  const toggleScoped = useCallback(() => {
+    setScoped(!isScopedRef.current);
+  }, [setScoped]);
+
   const pushFloatingDamageNumber = useCallback(
     (damage: number, isHeadshot: boolean, xPct: number, yPct: number) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -474,6 +557,8 @@ export const GameProvider: React.FC<{
           clearTimeout(reloadTimerRef.current);
           reloadTimerRef.current = null;
         }
+        isScopedRef.current = false;
+        setIsScopedState(false);
         commitStats((prev) => ({
           ...prev,
           health: 0,
@@ -553,6 +638,8 @@ export const GameProvider: React.FC<{
       if (typeof document !== 'undefined' && document.pointerLockElement) {
         document.exitPointerLock();
       }
+      isScopedRef.current = false;
+      setIsScopedState(false);
       setMatchSnapshot(event.match);
       setMatchSummary(event.summary);
       setMatchPhase('ended');
@@ -565,6 +652,8 @@ export const GameProvider: React.FC<{
         clearTimeout(reloadTimerRef.current);
         reloadTimerRef.current = null;
       }
+      isScopedRef.current = false;
+      setIsScopedState(false);
       setMatchSnapshot(event.match);
       setMatchSummary(null);
       setMatchPhase('playing');
@@ -593,6 +682,36 @@ export const GameProvider: React.FC<{
       commitStats((prev) => createInitialStats(prev.name));
     });
 
+    const unsubWindowsSync = networkManager.onWindowsSync((hitsMap) => {
+      windowHitsRef.current.clear();
+      if (hitsMap) {
+        for (const [wid, cnt] of Object.entries(hitsMap)) {
+          const val = Number(cnt || 0);
+          if (val > 0) windowHitsRef.current.set(wid, Math.min(3, val));
+        }
+      }
+      notifyWindowListeners(null);
+    });
+
+    const unsubWindowUpdated = networkManager.onWindowUpdated((event) => {
+      const prev = windowHitsRef.current.get(event.windowId) || 0;
+      const next = Math.max(prev, Math.min(3, Number(event.hits || 0)));
+      if (next !== prev) {
+        windowHitsRef.current.set(event.windowId, next);
+        notifyWindowListeners(event.windowId);
+        if (event.shooterId && event.shooterId !== networkManager.getLocalPlayerId()) {
+          const pos = event.hitPoint;
+          if (pos) {
+            const p = playerTransformRef.current.position;
+            const d = Math.hypot(pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]);
+            if (d < 48) {
+              soundEngine.playGlassHit(next >= 3, Math.max(0.15, 1 - d / 48));
+            }
+          }
+        }
+      }
+    });
+
     return () => {
       unsubStatus();
       unsubPing();
@@ -605,15 +724,18 @@ export const GameProvider: React.FC<{
       unsubMatchUpdate();
       unsubMatchEnded();
       unsubMatchStarted();
+      unsubWindowsSync();
+      unsubWindowUpdated();
       networkManager.disconnect();
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
       if (offlineRespawnTimerRef.current) clearTimeout(offlineRespawnTimerRef.current);
+      if (offlineMatchTimerRef.current) clearTimeout(offlineMatchTimerRef.current);
       if (campusColliderRef.current) {
         campusColliderRef.current.dispose();
         campusColliderRef.current = null;
       }
     };
-  }, [commitStats]);
+  }, [commitStats, notifyWindowListeners]);
 
   // Track browser Pointer Lock state
   useEffect(() => {
@@ -625,6 +747,9 @@ export const GameProvider: React.FC<{
       setIsPointerLocked(locked);
       if (locked) {
         setHasEnteredArena(true);
+      } else {
+        isScopedRef.current = false;
+        setIsScopedState(false);
       }
     };
 
@@ -675,6 +800,10 @@ export const GameProvider: React.FC<{
     if (nextMode === 'explorer' && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock();
     }
+    if (nextMode === 'explorer') {
+      isScopedRef.current = false;
+      setIsScopedState(false);
+    }
     setIsScoreboardOpen(false);
     setModeState(nextMode);
   }, []);
@@ -713,6 +842,13 @@ export const GameProvider: React.FC<{
         playerName: cleanName,
         roomId: cleanRoom,
       };
+      if (offlineMatchTimerRef.current) {
+        clearTimeout(offlineMatchTimerRef.current);
+        offlineMatchTimerRef.current = null;
+      }
+      isScopedRef.current = false;
+      setIsScopedState(false);
+      resetAllWindows();
       setLobbyOptions(normalized);
       setMatchSummary(null);
       setKillFeed([]);
@@ -776,7 +912,7 @@ export const GameProvider: React.FC<{
         }
       }
     },
-    [notifyAmmoListeners]
+    [notifyAmmoListeners, resetAllWindows]
   );
 
   const leaveToLobby = useCallback(() => {
@@ -787,6 +923,13 @@ export const GameProvider: React.FC<{
       clearTimeout(offlineRespawnTimerRef.current);
       offlineRespawnTimerRef.current = null;
     }
+    if (offlineMatchTimerRef.current) {
+      clearTimeout(offlineMatchTimerRef.current);
+      offlineMatchTimerRef.current = null;
+    }
+    isScopedRef.current = false;
+    setIsScopedState(false);
+    resetAllWindows();
     offlineInvasionRef.current = null;
     networkManager.disconnect();
     mobileInputRef.current.isFiring = false;
@@ -798,7 +941,93 @@ export const GameProvider: React.FC<{
     setMatchSummary(null);
     setEliminationInfo(null);
     setMatchPhase('lobby');
-  }, []);
+  }, [resetAllWindows]);
+
+  // Offline 5-minute match lifecycle: ends match when timer expires and restores all windows on next match
+  useEffect(() => {
+    if (
+      networkStatus === 'connected' ||
+      matchPhase !== 'playing' ||
+      matchSnapshot.gameMode === 'invasion'
+    ) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      if (Date.now() < matchSnapshot.matchEndsAt) return;
+      clearInterval(timer);
+      if (typeof document !== 'undefined' && document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+      isScopedRef.current = false;
+      setIsScopedState(false);
+
+      const cur = playerStatsRef.current;
+      const nextMatchAt = Date.now() + 10000;
+      const standing = {
+        id: cur.id,
+        name: cur.name,
+        team: selfTeam,
+        kills: cur.kills,
+        deaths: cur.deaths,
+        score: cur.score,
+        pingMs: null,
+      };
+      setMatchSnapshot((prev) => ({
+        ...prev,
+        phase: 'ended',
+        nextMatchAt,
+      }));
+      setMatchSummary({
+        winnerTeam: selfTeam === 'omega' ? 'omega' : selfTeam === 'ffa' ? 'ffa' : 'alpha',
+        title: `${cur.name} Practice Complete`,
+        teamScores: { ...matchSnapshot.teamScores },
+        mvp: standing,
+        standings: [standing],
+      });
+      setMatchPhase('ended');
+      setIsScoreboardOpen(false);
+
+      if (offlineMatchTimerRef.current) clearTimeout(offlineMatchTimerRef.current);
+      offlineMatchTimerRef.current = setTimeout(() => {
+        offlineMatchTimerRef.current = null;
+        resetAllWindows();
+        setMatchSummary(null);
+        setKillFeed([]);
+        setEliminationInfo(null);
+        setMatchSnapshot((prev) =>
+          createDefaultMatchSnapshot(prev.roomId, prev.gameMode)
+        );
+        const spawn = INITIAL_SPAWN;
+        playerTransformRef.current = {
+          position: [
+            spawn.position[0],
+            spawn.position[1] + PLAYER_PHYSICS.eyeHeight,
+            spawn.position[2],
+          ],
+          feetY: spawn.position[1],
+          yaw: spawn.yaw,
+          pitch: 0,
+          velocity: [0, 0, 0],
+          isGrounded: true,
+          isSprinting: false,
+        };
+        commitStats((prev) => createInitialStats(prev.name));
+        setMatchPhase('playing');
+      }, 10000);
+    }, 500);
+
+    return () => clearInterval(timer);
+  }, [
+    networkStatus,
+    matchPhase,
+    matchSnapshot.gameMode,
+    matchSnapshot.matchEndsAt,
+    matchSnapshot.teamScores,
+    selfTeam,
+    commitStats,
+    resetAllWindows,
+  ]);
 
   const hitBot = useCallback(
     (
@@ -931,6 +1160,8 @@ export const GameProvider: React.FC<{
         isReloading: false,
         deaths: prev.deaths + 1,
       }));
+      isScopedRef.current = false;
+      setIsScopedState(false);
       setEliminationInfo({
         killerName: 'Hostile Drone',
         isHeadshot: false,
@@ -974,6 +1205,10 @@ export const GameProvider: React.FC<{
         clearTimeout(reloadTimerRef.current);
         reloadTimerRef.current = null;
       }
+      if (!WEAPONS[weaponId].hasScope && isScopedRef.current) {
+        isScopedRef.current = false;
+        setIsScopedState(false);
+      }
       commitStats((prev) => ({
         ...prev,
         activeWeaponId: weaponId,
@@ -995,6 +1230,11 @@ export const GameProvider: React.FC<{
 
     if (currentMag >= weapon.magSize || currentReserve <= 0) {
       return;
+    }
+
+    if (isScopedRef.current) {
+      isScopedRef.current = false;
+      setIsScopedState(false);
     }
 
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
@@ -1229,6 +1469,17 @@ export const GameProvider: React.FC<{
       remoteHitboxMeshesRef,
       registerRemoteHitbox,
       unregisterRemoteHitbox,
+      breakableGlassMeshesRef,
+      registerBreakableGlass,
+      unregisterBreakableGlass,
+      windowHitsRef,
+      getWindowHits,
+      damageWindow,
+      subscribeWindowHits,
+      isScoped,
+      isScopedRef,
+      setScoped,
+      toggleScoped,
       crosshairSpreadRef,
       hitmarkerRef,
       damageFlashRef,
@@ -1282,6 +1533,14 @@ export const GameProvider: React.FC<{
       isColliderReady,
       registerRemoteHitbox,
       unregisterRemoteHitbox,
+      registerBreakableGlass,
+      unregisterBreakableGlass,
+      getWindowHits,
+      damageWindow,
+      subscribeWindowHits,
+      isScoped,
+      setScoped,
+      toggleScoped,
       floatingDamageNumbers,
       pushFloatingDamageNumber,
       killFeed,

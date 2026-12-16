@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import * as THREE from 'three';
 import { Html } from '@react-three/drei';
 import { Building } from '@/types/campus';
@@ -8,6 +8,7 @@ import { MainBlockArchitecture } from './MainBlockArchitecture';
 import { VetArtsArchitecture } from './VetArtsArchitecture';
 import { GirlsHostelArchitecture } from './GirlsHostelArchitecture';
 import {
+  BuildingIdProvider,
   CafeteriaCounterSet,
   ClassroomSet,
   ComputerLabSet,
@@ -45,6 +46,69 @@ interface BuildingMeshProps {
   showLabel?: boolean;
 }
 
+// Shared module-level materials reused across all 18 campus buildings (cuts GPU shader switches)
+const SHARED_WALL_WHITE = new THREE.MeshStandardMaterial({
+  color: '#f8fafc',
+  roughness: 0.6,
+  metalness: 0.1,
+});
+const SHARED_WALL_TERRACOTTA = new THREE.MeshStandardMaterial({
+  color: '#c2410c',
+  roughness: 0.7,
+  metalness: 0.1,
+});
+const SHARED_WALL_MAROON = new THREE.MeshStandardMaterial({
+  color: '#991b1b',
+  roughness: 0.7,
+  metalness: 0.1,
+});
+const SHARED_WALL_CREAM = new THREE.MeshStandardMaterial({
+  color: '#fef3c7',
+  roughness: 0.7,
+  metalness: 0.05,
+});
+const SHARED_WINDOW_DAY = new THREE.MeshStandardMaterial({
+  color: '#1e3a5f',
+  emissive: '#0f172a',
+  emissiveIntensity: 0.05,
+  roughness: 0.15,
+  metalness: 0.85,
+});
+const SHARED_WINDOW_NIGHT = new THREE.MeshStandardMaterial({
+  color: '#fef3c7',
+  emissive: '#f59e0b',
+  emissiveIntensity: 1.25,
+  roughness: 0.15,
+  metalness: 0.85,
+});
+const SHARED_BLUE_ROOF = new THREE.MeshStandardMaterial({
+  color: '#38bdf8',
+  roughness: 0.4,
+  metalness: 0.3,
+});
+const SHARED_SLATE_ROOF = new THREE.MeshStandardMaterial({
+  color: '#475569',
+  roughness: 0.7,
+  metalness: 0.2,
+});
+const SHARED_SOLAR = new THREE.MeshStandardMaterial({
+  color: '#1e3a8a',
+  roughness: 0.2,
+  metalness: 0.9,
+});
+const SHARED_HIGHLIGHT_SELECTED = new THREE.MeshStandardMaterial({
+  color: '#fbbf24',
+  emissive: '#f59e0b',
+  emissiveIntensity: 0.9,
+  wireframe: true,
+});
+const SHARED_HIGHLIGHT_HOVER = new THREE.MeshStandardMaterial({
+  color: '#60a5fa',
+  emissive: '#3b82f6',
+  emissiveIntensity: 0.4,
+  wireframe: true,
+});
+
 export const BuildingMesh: React.FC<BuildingMeshProps> = ({
   building,
   isSelected,
@@ -58,64 +122,15 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
   const [localHover, setLocalHover] = useState(false);
   const activeHover = isHovered || localHover;
 
-  // Materials
-  const wallWhiteMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6, metalness: 0.1 }),
-    []
-  );
-
-  const wallTerracottaMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#c2410c', roughness: 0.7, metalness: 0.1 }), // Warm terracotta/salmon
-    []
-  );
-
-  const wallMaroonMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.7, metalness: 0.1 }),
-    []
-  );
-
-  const wallCreamMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.7, metalness: 0.05 }),
-    []
-  );
-
-  const windowMaterial = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: isNight ? '#fef3c7' : '#1e3a5f',
-        emissive: isNight ? '#f59e0b' : '#0f172a',
-        emissiveIntensity: isNight ? 1.25 : 0.05,
-        roughness: 0.15,
-        metalness: 0.85,
-      }),
-    [isNight]
-  );
-
-  const blueRoofMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.4, metalness: 0.3 }),
-    []
-  );
-
-  const slateRoofMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.7, metalness: 0.2 }),
-    []
-  );
-
-  const solarMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.2, metalness: 0.9 }),
-    []
-  );
-
-  const highlightMaterial = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: isSelected ? '#fbbf24' : '#60a5fa',
-        emissive: isSelected ? '#f59e0b' : '#3b82f6',
-        emissiveIntensity: isSelected ? 0.9 : 0.4,
-        wireframe: true,
-      }),
-    [isSelected]
-  );
+  const wallWhiteMat = SHARED_WALL_WHITE;
+  const wallTerracottaMat = SHARED_WALL_TERRACOTTA;
+  const wallMaroonMat = SHARED_WALL_MAROON;
+  const wallCreamMat = SHARED_WALL_CREAM;
+  const windowMaterial = isNight ? SHARED_WINDOW_NIGHT : SHARED_WINDOW_DAY;
+  const blueRoofMaterial = SHARED_BLUE_ROOF;
+  const slateRoofMaterial = SHARED_SLATE_ROOF;
+  const solarMaterial = SHARED_SOLAR;
+  const highlightMaterial = isSelected ? SHARED_HIGHLIGHT_SELECTED : SHARED_HIGHLIGHT_HOVER;
 
   const handlePointerOver = (e: any) => {
     if (!interactive) return;
@@ -1074,7 +1089,7 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
       onPointerOut={handlePointerOut}
       onClick={handleClick}
     >
-      {renderGeometry()}
+      {renderGeometry && <BuildingIdProvider buildingId={building.id}>{renderGeometry()}</BuildingIdProvider>}
 
       {/* Selected / Hover Halo */}
       {interactive && (isSelected || activeHover) && (

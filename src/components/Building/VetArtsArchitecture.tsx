@@ -178,14 +178,14 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
       {/* ===================== 4. HIGH-DETAIL 3-FLOOR INTERIOR ENVIRONMENT ===================== */}
       {/* West Main Reception Atrium Lobby (Ground Floor) */}
       <group position={[-28, 0.16, 0]}>
-        <mesh position={[0, 0.55, 0]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+        <mesh position={[0, 0.55, 0]} material={MAT_DESK_WOOD} receiveShadow>
           <boxGeometry args={[1.2, 1.1, 6.4]} />
         </mesh>
         <mesh position={[0, 1.12, 0]} material={MAT_FLOOR_TILE}>
           <boxGeometry args={[1.35, 0.08, 6.6]} />
         </mesh>
         {[-9, 9].map((bz, bi) => (
-          <mesh key={`arts-sofa-${bi}`} position={[1.5, 0.3, bz]} material={MAT_SOFA_FABRIC} castShadow>
+          <mesh key={`arts-sofa-${bi}`} position={[1.5, 0.3, bz]} material={MAT_SOFA_FABRIC}>
             <boxGeometry args={[1.2, 0.6, 3.6]} />
           </mesh>
         ))}
@@ -201,7 +201,6 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
             key={`arts-col-${ci}-${ri}`}
             position={[cx, walkH / 2, cz]}
             material={MAT_INTERIOR_WALL}
-            castShadow
           >
             <boxGeometry args={[0.65, walkH, 0.65]} />
           </mesh>

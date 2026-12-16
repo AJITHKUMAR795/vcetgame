@@ -205,11 +205,11 @@ export const GirlsHostelArchitecture: React.FC<GirlsHostelArchitectureProps> = (
       {/* ===================== 4. REAL 3-FLOOR HOSTEL INTERIOR ===================== */}
       {/* South Lobby: Warden Reception Desk & Seating */}
       <group position={[0, 0.16, 21]}>
-        <mesh position={[0, 0.52, -2.2]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+        <mesh position={[0, 0.52, -2.2]} material={MAT_DESK_WOOD} receiveShadow>
           <boxGeometry args={[4.8, 1.04, 1.0]} />
         </mesh>
         {[-7, 7].map((sx, si) => (
-          <mesh key={`gh-wait-${si}`} position={[sx, 0.3, 2.2]} material={MAT_SOFA_FABRIC} castShadow>
+          <mesh key={`gh-wait-${si}`} position={[sx, 0.3, 2.2]} material={MAT_SOFA_FABRIC}>
             <boxGeometry args={[3.0, 0.6, 1.0]} />
           </mesh>
         ))}

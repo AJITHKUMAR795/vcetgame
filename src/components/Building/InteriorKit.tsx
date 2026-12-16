@@ -1,7 +1,109 @@
 'use client';
 
-import React from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { useGame } from '@/game/state/GameContext';
+
+const BuildingIdContext = createContext<string>('campus');
+
+export const BuildingIdProvider: React.FC<{
+  buildingId: string;
+  children: React.ReactNode;
+}> = ({ buildingId, children }) => (
+  <BuildingIdContext.Provider value={buildingId}>
+    {children}
+  </BuildingIdContext.Provider>
+);
+
+export interface BoxSpec {
+  pos: [number, number, number];
+  size: [number, number, number];
+  rotX?: number;
+}
+
+const _mergeDummyMat = new THREE.Matrix4();
+const _mergeEuler = new THREE.Euler();
+const _mergeQuat = new THREE.Quaternion();
+const _mergePos = new THREE.Vector3();
+const _mergeScale = new THREE.Vector3();
+
+function buildMergedBoxes(specs: BoxSpec[]): THREE.BufferGeometry | null {
+  if (specs.length === 0) return null;
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const s = specs[i];
+    if (s.size[0] <= 0.001 || s.size[1] <= 0.001 || s.size[2] <= 0.001) continue;
+    const g = new THREE.BoxGeometry(s.size[0], s.size[1], s.size[2]);
+    if (s.rotX) {
+      _mergeEuler.set(s.rotX, 0, 0);
+      _mergeQuat.setFromEuler(_mergeEuler);
+    } else {
+      _mergeQuat.identity();
+    }
+    _mergePos.set(s.pos[0], s.pos[1], s.pos[2]);
+    _mergeScale.set(1, 1, 1);
+    _mergeDummyMat.compose(_mergePos, _mergeQuat, _mergeScale);
+    g.applyMatrix4(_mergeDummyMat);
+    parts.push(g);
+  }
+  if (parts.length === 0) return null;
+  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+  if (parts.length > 1) {
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+  }
+  return merged;
+}
+
+function createGlassCrackTexture(stage: 1 | 2): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = stage === 1 ? 'rgba(186, 230, 253, 0.22)' : 'rgba(224, 242, 254, 0.36)';
+  ctx.fillRect(0, 0, size, size);
+
+  const cx = size * 0.52;
+  const cy = size * 0.48;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = stage === 1 ? 1.5 : 2.1;
+
+  const rayCount = stage === 1 ? 7 : 13;
+  for (let i = 0; i < rayCount; i++) {
+    const ang = (i / rayCount) * Math.PI * 2 + (i % 2) * 0.18;
+    const len = size * (stage === 1 ? 0.32 + (i % 3) * 0.08 : 0.45 + (i % 3) * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const midX = cx + Math.cos(ang + 0.08) * (len * 0.48);
+    const midY = cy + Math.sin(ang + 0.08) * (len * 0.48);
+    ctx.lineTo(midX, midY);
+    ctx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+
+  const rings = stage === 1 ? [14] : [12, 26, 40];
+  for (const r of rings) {
+    ctx.beginPath();
+    for (let s = 0; s <= 12; s++) {
+      const a = (s / 12) * Math.PI * 2;
+      const jitter = (s % 2 === 0 ? 1.08 : 0.92) * r;
+      const px = cx + Math.cos(a) * jitter;
+      const py = cy + Math.sin(a) * jitter;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
 
 // Shared module-level interior materials for 60fps performance
 export const MAT_FLOOR_GRANITE = new THREE.MeshStandardMaterial({
@@ -79,6 +181,104 @@ export const MAT_COMBAT_GLASS = new THREE.MeshStandardMaterial({
   depthWrite: false,
   side: THREE.DoubleSide,
 });
+export const MAT_COMBAT_GLASS_CRACK_1 = new THREE.MeshStandardMaterial({
+  color: '#bae6fd',
+  emissive: '#38bdf8',
+  emissiveIntensity: 0.28,
+  map: createGlassCrackTexture(1),
+  roughness: 0.24,
+  metalness: 0.45,
+  transparent: true,
+  opacity: 0.48,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+export const MAT_COMBAT_GLASS_CRACK_2 = new THREE.MeshStandardMaterial({
+  color: '#e0f2fe',
+  emissive: '#7dd3fc',
+  emissiveIntensity: 0.36,
+  map: createGlassCrackTexture(2),
+  roughness: 0.35,
+  metalness: 0.35,
+  transparent: true,
+  opacity: 0.72,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+
+interface BreakableWindowPaneProps {
+  windowId: string;
+  position: [number, number, number];
+  size: [number, number, number];
+}
+
+const BreakableWindowPane: React.FC<BreakableWindowPaneProps> = ({
+  windowId,
+  position,
+  size,
+}) => {
+  const {
+    mode,
+    registerBreakableGlass,
+    unregisterBreakableGlass,
+    getWindowHits,
+    subscribeWindowHits,
+  } = useGame();
+  const meshRef = useRef<THREE.Mesh>(null);
+
+  useEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+
+    const applyVisualState = () => {
+      const hits = mode === 'explorer' ? 0 : getWindowHits(windowId);
+      mesh.visible = hits < 3;
+      mesh.material =
+        hits >= 2
+          ? MAT_COMBAT_GLASS_CRACK_2
+          : hits === 1
+          ? MAT_COMBAT_GLASS_CRACK_1
+          : MAT_COMBAT_GLASS;
+      mesh.userData = { noCollide: true, windowId };
+    };
+
+    applyVisualState();
+    if (mode === 'game') {
+      registerBreakableGlass(mesh);
+    }
+
+    const unsub = subscribeWindowHits((changedId) => {
+      if (changedId === null || changedId === windowId) {
+        applyVisualState();
+      }
+    });
+
+    return () => {
+      unsub();
+      if (mode === 'game') {
+        unregisterBreakableGlass(mesh);
+      }
+    };
+  }, [
+    mode,
+    windowId,
+    registerBreakableGlass,
+    unregisterBreakableGlass,
+    getWindowHits,
+    subscribeWindowHits,
+  ]);
+
+  return (
+    <mesh
+      ref={meshRef}
+      position={position}
+      material={MAT_COMBAT_GLASS}
+      userData={{ noCollide: true, windowId }}
+    >
+      <boxGeometry args={size} />
+    </mesh>
+  );
+};
 export const MAT_SAFETY_YELLOW = new THREE.MeshStandardMaterial({
   color: '#eab308',
   roughness: 0.45,
@@ -229,168 +429,191 @@ export const WindowedWall: React.FC<WindowedWallProps> = ({
   castShadow = true,
   receiveShadow = true,
 }) => {
+  const buildingId = useContext(BuildingIdContext);
   const halfL = length / 2;
   const clampedDoorW = doorWidth > 0 ? Math.min(doorWidth, length - 1.2) : 0;
-  const doorRanges =
-    clampedDoorW > 0.4
-      ? (doorOffsets && doorOffsets.length > 0 ? doorOffsets : [0])
-          .map((off) => ({
-            min: Math.max(-halfL, off - clampedDoorW / 2),
-            max: Math.min(halfL, off + clampedDoorW / 2),
-          }))
-          .filter((r) => r.max - r.min > 0.4)
-      : [];
+  const doorRanges = useMemo(
+    () =>
+      clampedDoorW > 0.4
+        ? (doorOffsets && doorOffsets.length > 0 ? doorOffsets : [0])
+            .map((off) => ({
+              min: Math.max(-halfL, off - clampedDoorW / 2),
+              max: Math.min(halfL, off + clampedDoorW / 2),
+            }))
+            .filter((r) => r.max - r.min > 0.4)
+        : [],
+    [clampedDoorW, doorOffsets, halfL]
+  );
 
-  // Derive symmetric window centers if caller didn't provide custom alignment
-  let bays: { min: number; max: number }[] = [];
-  if (windowCenters && windowCenters.length > 0) {
-    bays = windowCenters
-      .map((cx) => ({ min: cx - bayWidth / 2, max: cx + bayWidth / 2 }))
-      .filter((b) => b.min >= -halfL + 0.9 && b.max <= halfL - 0.9);
-  } else {
-    const usable = length - 3.6;
-    const pitch = bayWidth + 2.2;
-    const count = Math.max(0, Math.floor(usable / pitch));
-    if (count > 0) {
-      const spanStart = -((count - 1) * pitch) / 2;
-      for (let i = 0; i < count; i++) {
-        const cx = spanStart + i * pitch;
-        bays.push({ min: cx - bayWidth / 2, max: cx + bayWidth / 2 });
+  const wallTag = `${Math.round(position[0] * 10)}_${Math.round(
+    position[2] * 10
+  )}_${Math.round(rotationY * 100)}_${Math.round(length * 10)}`;
+
+  const { solidGeo, trimGeo, glassPanes } = useMemo(() => {
+    let bays: { min: number; max: number }[] = [];
+    if (windowCenters && windowCenters.length > 0) {
+      bays = windowCenters
+        .map((cx) => ({ min: cx - bayWidth / 2, max: cx + bayWidth / 2 }))
+        .filter((b) => b.min >= -halfL + 0.9 && b.max <= halfL - 0.9);
+    } else {
+      const usable = length - 3.6;
+      const pitch = bayWidth + 2.2;
+      const count = Math.max(0, Math.floor(usable / pitch));
+      if (count > 0) {
+        const spanStart = -((count - 1) * pitch) / 2;
+        for (let i = 0; i < count; i++) {
+          const cx = spanStart + i * pitch;
+          bays.push({ min: cx - bayWidth / 2, max: cx + bayWidth / 2 });
+        }
       }
     }
-  }
+
+    const solidSpecs: BoxSpec[] = [];
+    const trimSpecs: BoxSpec[] = [];
+    const panes: { id: string; pos: [number, number, number]; size: [number, number, number] }[] = [];
+
+    for (let f = 0; f < floors; f++) {
+      const yBase = f * floorHeight;
+      const fH =
+        f === floors - 1 && totalHeight !== undefined
+          ? Math.max(2.6, totalHeight - yBase)
+          : floorHeight;
+
+      const floorDoors = f === 0 ? doorRanges : [];
+      const floorWindows =
+        f === 0 && !openGroundWindows
+          ? []
+          : bays.filter(
+              (w) =>
+                !floorDoors.some(
+                  (d) => w.min < d.max + 0.6 && w.max > d.min - 0.6
+                )
+            );
+
+      type SpanOp =
+        | { kind: 'door'; min: number; max: number }
+        | { kind: 'window'; min: number; max: number };
+
+      const ops: SpanOp[] = [
+        ...floorDoors.map((d) => ({ kind: 'door' as const, ...d })),
+        ...floorWindows.map((w) => ({ kind: 'window' as const, ...w })),
+      ].sort((a, b) => a.min - b.min);
+
+      let cursor = -halfL;
+      for (const op of ops) {
+        if (op.min - cursor > 0.05) {
+          solidSpecs.push({
+            pos: [(cursor + op.min) / 2, yBase + fH / 2, 0],
+            size: [op.min - cursor, fH, thickness],
+          });
+        }
+        cursor = Math.max(cursor, op.max);
+      }
+      if (halfL - cursor > 0.05) {
+        solidSpecs.push({
+          pos: [(cursor + halfL) / 2, yBase + fH / 2, 0],
+          size: [halfL - cursor, fH, thickness],
+        });
+      }
+
+      const winH = Math.min(windowHeight, Math.max(0.8, fH - sillHeight - 0.35));
+      const headH = Math.max(0, fH - (sillHeight + winH));
+      const dH = Math.min(doorHeight, fH - 0.15);
+      const dLintH = Math.max(0, fH - dH);
+
+      if (dLintH > 0.05) {
+        for (const d of floorDoors) {
+          solidSpecs.push({
+            pos: [(d.min + d.max) / 2, yBase + dH + dLintH / 2, 0],
+            size: [d.max - d.min, dLintH, thickness],
+          });
+        }
+      }
+
+      floorWindows.forEach((w, wi) => {
+        const cx = (w.min + w.max) / 2;
+        const ww = w.max - w.min;
+        solidSpecs.push({
+          pos: [cx, yBase + sillHeight / 2, 0],
+          size: [ww, sillHeight, thickness],
+        });
+        trimSpecs.push({
+          pos: [cx, yBase + sillHeight + 0.03, 0],
+          size: [ww, 0.06, thickness + 0.06],
+        });
+        if (headH > 0.05) {
+          solidSpecs.push({
+            pos: [cx, yBase + sillHeight + winH + headH / 2, 0],
+            size: [ww, headH, thickness],
+          });
+        }
+        panes.push({
+          id: `${buildingId}:${wallTag}:f${f}:b${wi}`,
+          pos: [cx, yBase + sillHeight + winH / 2, 0],
+          size: [ww - 0.06, winH - 0.06, 0.06],
+        });
+        trimSpecs.push({
+          pos: [cx, yBase + sillHeight + winH / 2, 0],
+          size: [0.07, winH, 0.1],
+        });
+      });
+    }
+
+    return {
+      solidGeo: buildMergedBoxes(solidSpecs),
+      trimGeo: buildMergedBoxes(trimSpecs),
+      glassPanes: panes,
+    };
+  }, [
+    buildingId,
+    wallTag,
+    length,
+    halfL,
+    floors,
+    floorHeight,
+    totalHeight,
+    thickness,
+    doorRanges,
+    doorHeight,
+    windowCenters,
+    bayWidth,
+    sillHeight,
+    windowHeight,
+    openGroundWindows,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      solidGeo?.dispose();
+      trimGeo?.dispose();
+    };
+  }, [solidGeo, trimGeo]);
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      {Array.from({ length: floors }).map((_, f) => {
-        const yBase = f * floorHeight;
-        const fH =
-          f === floors - 1 && totalHeight !== undefined
-            ? Math.max(2.6, totalHeight - yBase)
-            : floorHeight;
-
-        const floorDoors = f === 0 ? doorRanges : [];
-        const floorWindows =
-          f === 0 && !openGroundWindows
-            ? []
-            : bays.filter(
-                (w) =>
-                  !floorDoors.some(
-                    (d) => w.min < d.max + 0.6 && w.max > d.min - 0.6
-                  )
-              );
-
-        type SpanOp =
-          | { kind: 'door'; min: number; max: number }
-          | { kind: 'window'; min: number; max: number };
-
-        const ops: SpanOp[] = [
-          ...floorDoors.map((d) => ({ kind: 'door' as const, ...d })),
-          ...floorWindows.map((w) => ({ kind: 'window' as const, ...w })),
-        ].sort((a, b) => a.min - b.min);
-
-        const piers: { center: number; width: number }[] = [];
-        let cursor = -halfL;
-        for (const op of ops) {
-          if (op.min - cursor > 0.05) {
-            piers.push({ center: (cursor + op.min) / 2, width: op.min - cursor });
-          }
-          cursor = Math.max(cursor, op.max);
-        }
-        if (halfL - cursor > 0.05) {
-          piers.push({ center: (cursor + halfL) / 2, width: halfL - cursor });
-        }
-
-        const winH = Math.min(windowHeight, Math.max(0.8, fH - sillHeight - 0.35));
-        const headH = Math.max(0, fH - (sillHeight + winH));
-        const dH = Math.min(doorHeight, fH - 0.15);
-        const dLintH = Math.max(0, fH - dH);
-
-        return (
-          <group key={`winwall-floor-${f}`}>
-            {/* Solid Vertical Structural Piers between doors & window bays */}
-            {piers.map((pier, pi) => (
-              <mesh
-                key={`pier-${pi}`}
-                position={[pier.center, yBase + fH / 2, 0]}
-                material={material}
-                castShadow={castShadow}
-                receiveShadow={receiveShadow}
-              >
-                <boxGeometry args={[pier.width, fH, thickness]} />
-              </mesh>
-            ))}
-
-            {/* Doorway Lintels (Ground Floor) */}
-            {dLintH > 0.05 &&
-              floorDoors.map((d, di) => (
-                <mesh
-                  key={`dlint-${di}`}
-                  position={[(d.min + d.max) / 2, yBase + dH + dLintH / 2, 0]}
-                  material={material}
-                  castShadow={castShadow}
-                  receiveShadow={receiveShadow}
-                >
-                  <boxGeometry args={[d.max - d.min, dLintH, thickness]} />
-                </mesh>
-              ))}
-
-            {/* Window Bays: Solid Waist-High Cover Sill + Shoot-Through Tinted Glass + Header */}
-            {floorWindows.map((w, wi) => {
-              const cx = (w.min + w.max) / 2;
-              const ww = w.max - w.min;
-              return (
-                <group key={`wbay-${wi}`} position={[cx, yBase, 0]}>
-                  {/* Solid Chest-High Wall Sill */}
-                  <mesh
-                    position={[0, sillHeight / 2, 0]}
-                    material={material}
-                    castShadow={castShadow}
-                    receiveShadow={receiveShadow}
-                  >
-                    <boxGeometry args={[ww, sillHeight, thickness]} />
-                  </mesh>
-                  {/* Trim Sill Cap */}
-                  <mesh
-                    position={[0, sillHeight + 0.03, 0]}
-                    material={MAT_METAL_DARK}
-                    userData={{ noCollide: true }}
-                  >
-                    <boxGeometry args={[ww, 0.06, thickness + 0.06]} />
-                  </mesh>
-                  {/* Solid Upper Header / Spandrel */}
-                  {headH > 0.05 && (
-                    <mesh
-                      position={[0, sillHeight + winH + headH / 2, 0]}
-                      material={material}
-                      castShadow={castShadow}
-                      receiveShadow={receiveShadow}
-                    >
-                      <boxGeometry args={[ww, headH, thickness]} />
-                    </mesh>
-                  )}
-                  {/* Translucent Combat Window Glass (Shots & Sightlines Pass Through!) */}
-                  <mesh
-                    position={[0, sillHeight + winH / 2, 0]}
-                    material={MAT_COMBAT_GLASS}
-                    userData={{ noCollide: true }}
-                  >
-                    <boxGeometry args={[ww - 0.06, winH - 0.06, 0.06]} />
-                  </mesh>
-                  {/* Center Vertical Slender Mullion (Visual Frame Only) */}
-                  <mesh
-                    position={[0, sillHeight + winH / 2, 0]}
-                    material={MAT_METAL_DARK}
-                    userData={{ noCollide: true }}
-                  >
-                    <boxGeometry args={[0.07, winH, 0.1]} />
-                  </mesh>
-                </group>
-              );
-            })}
-          </group>
-        );
-      })}
+      {solidGeo && (
+        <mesh
+          geometry={solidGeo}
+          material={material}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+        />
+      )}
+      {trimGeo && (
+        <mesh
+          geometry={trimGeo}
+          material={MAT_METAL_DARK}
+          userData={{ noCollide: true }}
+        />
+      )}
+      {glassPanes.map((pane) => (
+        <BreakableWindowPane
+          key={pane.id}
+          windowId={pane.id}
+          position={pane.pos}
+          size={pane.size}
+        />
+      ))}
     </group>
   );
 };
@@ -415,62 +638,63 @@ export const FloorSlab: React.FC<FloorSlabProps> = ({
   material = MAT_FLOOR_GRANITE,
   opening,
 }) => {
-  if (!opening) {
+  const opX = opening?.x ?? 0;
+  const opZ = opening?.z ?? 0;
+  const opW = opening?.w ?? 0;
+  const opL = opening?.l ?? 0;
+  const hasOpening = Boolean(opening && opW > 0.05 && opL > 0.05);
+
+  const mergedSlabGeo = useMemo(() => {
+    if (!hasOpening) return null;
+    const minX = -width / 2;
+    const maxX = width / 2;
+    const minZ = -length / 2;
+    const maxZ = length / 2;
+
+    const hMinX = Math.max(minX, opX - opW / 2);
+    const hMaxX = Math.min(maxX, opX + opW / 2);
+    const hMinZ = Math.max(minZ, opZ - opL / 2);
+    const hMaxZ = Math.min(maxZ, opZ + opL / 2);
+
+    const westW = hMinX - minX;
+    const eastW = maxX - hMaxX;
+    const northL = hMinZ - minZ;
+    const southL = maxZ - hMaxZ;
+    const midW = hMaxX - hMinX;
+
+    const specs: BoxSpec[] = [];
+    if (westW > 0.05) {
+      specs.push({ pos: [minX + westW / 2, 0, 0], size: [westW, thickness, length] });
+    }
+    if (eastW > 0.05) {
+      specs.push({ pos: [hMaxX + eastW / 2, 0, 0], size: [eastW, thickness, length] });
+    }
+    if (northL > 0.05 && midW > 0.05) {
+      specs.push({ pos: [(hMinX + hMaxX) / 2, 0, minZ + northL / 2], size: [midW, thickness, northL] });
+    }
+    if (southL > 0.05 && midW > 0.05) {
+      specs.push({ pos: [(hMinX + hMaxX) / 2, 0, hMaxZ + southL / 2], size: [midW, thickness, southL] });
+    }
+    return buildMergedBoxes(specs);
+  }, [hasOpening, width, length, thickness, opX, opZ, opW, opL]);
+
+  useEffect(() => {
+    return () => {
+      mergedSlabGeo?.dispose();
+    };
+  }, [mergedSlabGeo]);
+
+  if (!hasOpening) {
     return (
-      <mesh position={[0, y, 0]} material={material} receiveShadow castShadow>
+      <mesh position={[0, y, 0]} material={material} receiveShadow>
         <boxGeometry args={[width, thickness, length]} />
       </mesh>
     );
   }
 
-  const minX = -width / 2;
-  const maxX = width / 2;
-  const minZ = -length / 2;
-  const maxZ = length / 2;
-
-  const hMinX = Math.max(minX, opening.x - opening.w / 2);
-  const hMaxX = Math.min(maxX, opening.x + opening.w / 2);
-  const hMinZ = Math.max(minZ, opening.z - opening.l / 2);
-  const hMaxZ = Math.min(maxZ, opening.z + opening.l / 2);
-
-  const westW = hMinX - minX;
-  const eastW = maxX - hMaxX;
-  const northL = hMinZ - minZ;
-  const southL = maxZ - hMaxZ;
-  const midW = hMaxX - hMinX;
-
-  return (
-    <group position={[0, y, 0]}>
-      {westW > 0.05 && (
-        <mesh position={[minX + westW / 2, 0, 0]} material={material} receiveShadow>
-          <boxGeometry args={[westW, thickness, length]} />
-        </mesh>
-      )}
-      {eastW > 0.05 && (
-        <mesh position={[hMaxX + eastW / 2, 0, 0]} material={material} receiveShadow>
-          <boxGeometry args={[eastW, thickness, length]} />
-        </mesh>
-      )}
-      {northL > 0.05 && midW > 0.05 && (
-        <mesh
-          position={[(hMinX + hMaxX) / 2, 0, minZ + northL / 2]}
-          material={material}
-          receiveShadow
-        >
-          <boxGeometry args={[midW, thickness, northL]} />
-        </mesh>
-      )}
-      {southL > 0.05 && midW > 0.05 && (
-        <mesh
-          position={[(hMinX + hMaxX) / 2, 0, hMaxZ + southL / 2]}
-          material={material}
-          receiveShadow
-        >
-          <boxGeometry args={[midW, thickness, southL]} />
-        </mesh>
-      )}
-    </group>
-  );
+  return mergedSlabGeo ? (
+    <mesh position={[0, y, 0]} geometry={mergedSlabGeo} material={material} receiveShadow />
+  ) : null;
 };
 
 interface WalkableStaircaseProps {
@@ -495,100 +719,113 @@ export const WalkableStaircase: React.FC<WalkableStaircaseProps> = ({
   totalRun = 6.6,
   stepCount = 16,
 }) => {
-  const angle = Math.atan2(totalRise, totalRun);
-  const rampLen = Math.hypot(totalRise, totalRun);
-  const rampThickness = 0.22;
-  const halfT = rampThickness / 2;
-  const rampCenterY = totalRise / 2 - halfT * Math.cos(angle);
-  const rampCenterZ = -halfT * Math.sin(angle);
-  const stepRise = totalRise / stepCount;
-  const stepRun = totalRun / stepCount;
-  const railHeight = 0.92;
+  const { rampGeo, stringerDarkGeo, risersNoCollideGeo, treadsNoCollideGeo, steelRailGeo, darkRailGeo } =
+    useMemo(() => {
+      const angle = Math.atan2(totalRise, totalRun);
+      const rampLen = Math.hypot(totalRise, totalRun);
+      const rampThickness = 0.22;
+      const halfT = rampThickness / 2;
+      const rampCenterY = totalRise / 2 - halfT * Math.cos(angle);
+      const rampCenterZ = -halfT * Math.sin(angle);
+      const stepRise = totalRise / stepCount;
+      const stepRun = totalRun / stepCount;
+      const railHeight = 0.92;
+
+      const rGeo = buildMergedBoxes([
+        {
+          pos: [0, rampCenterY, rampCenterZ],
+          size: [width - 0.04, rampThickness, rampLen + 0.08],
+          rotX: angle,
+        },
+      ]);
+
+      const strGeo = buildMergedBoxes(
+        [-width / 2 + 0.06, width / 2 - 0.06].map((sx) => ({
+          pos: [sx, totalRise / 2 - 0.04, 0],
+          size: [0.12, 0.32, rampLen + 0.3],
+          rotX: angle,
+        }))
+      );
+
+      const riserSpecs: BoxSpec[] = [];
+      const treadSpecs: BoxSpec[] = [];
+      for (let i = 0; i < stepCount; i++) {
+        const syTop = (i + 1) * stepRise;
+        const sz = totalRun / 2 - (i + 0.5) * stepRun;
+        riserSpecs.push({
+          pos: [0, syTop - stepRise * 0.52, sz],
+          size: [width - 0.14, stepRise * 0.92, stepRun + 0.02],
+        });
+        treadSpecs.push({
+          pos: [0, syTop - 0.025, sz],
+          size: [width - 0.1, 0.05, stepRun + 0.05],
+        });
+      }
+
+      const steelSpecs: BoxSpec[] = [];
+      const darkRailSpecs: BoxSpec[] = [];
+      for (const rx of [-width / 2 + 0.07, width / 2 - 0.07]) {
+        steelSpecs.push({
+          pos: [rx, totalRise / 2 + railHeight, 0],
+          size: [0.06, 0.06, rampLen + 0.12],
+          rotX: angle,
+        });
+        darkRailSpecs.push({
+          pos: [rx, totalRise / 2 + railHeight * 0.52, 0],
+          size: [0.035, 0.035, rampLen + 0.06],
+          rotX: angle,
+        });
+        for (const t of [0, 0.5, 1]) {
+          darkRailSpecs.push({
+            pos: [rx, t * totalRise + railHeight / 2, totalRun / 2 - t * totalRun],
+            size: [0.06, railHeight, 0.06],
+          });
+        }
+      }
+
+      return {
+        rampGeo: rGeo,
+        stringerDarkGeo: strGeo,
+        risersNoCollideGeo: buildMergedBoxes(riserSpecs),
+        treadsNoCollideGeo: buildMergedBoxes(treadSpecs),
+        steelRailGeo: buildMergedBoxes(steelSpecs),
+        darkRailGeo: buildMergedBoxes(darkRailSpecs),
+      };
+    }, [width, totalRise, totalRun, stepCount]);
+
+  useEffect(() => {
+    return () => {
+      rampGeo?.dispose();
+      stringerDarkGeo?.dispose();
+      risersNoCollideGeo?.dispose();
+      treadsNoCollideGeo?.dispose();
+      steelRailGeo?.dispose();
+      darkRailGeo?.dispose();
+    };
+  }, [rampGeo, stringerDarkGeo, risersNoCollideGeo, treadsNoCollideGeo, steelRailGeo, darkRailGeo]);
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      {/* Smooth Flush Walkable Ramp Core aligned cleanly with bottom & top slabs */}
-      <mesh
-        position={[0, rampCenterY, rampCenterZ]}
-        rotation={[angle, 0, 0]}
-        material={MAT_STAIR_TREAD}
-        castShadow
-        receiveShadow
-      >
-        <boxGeometry args={[width - 0.04, rampThickness, rampLen + 0.08]} />
-      </mesh>
-
-      {/* Architectural Dark Steel Side Stringer Beams */}
-      {[-width / 2 + 0.06, width / 2 - 0.06].map((sx, idx) => (
+      {rampGeo && <mesh geometry={rampGeo} material={MAT_STAIR_TREAD} receiveShadow />}
+      {stringerDarkGeo && <mesh geometry={stringerDarkGeo} material={MAT_METAL_DARK} />}
+      {risersNoCollideGeo && (
         <mesh
-          key={`stringer-${idx}`}
-          position={[sx, totalRise / 2 - 0.04, 0]}
-          rotation={[angle, 0, 0]}
-          material={MAT_METAL_DARK}
-          castShadow
-        >
-          <boxGeometry args={[0.12, 0.32, rampLen + 0.3]} />
-        </mesh>
-      ))}
-
-      {/* Visual Steps: Slate Risers + Granite Treads (non-colliding for silk-smooth traversal) */}
-      {Array.from({ length: stepCount }).map((_, i) => {
-        const syTop = (i + 1) * stepRise;
-        const sz = totalRun / 2 - (i + 0.5) * stepRun;
-        return (
-          <group key={`step-${i}`}>
-            <mesh
-              position={[0, syTop - stepRise * 0.52, sz]}
-              material={MAT_STAIR_TREAD}
-              userData={{ noCollide: true }}
-              receiveShadow
-            >
-              <boxGeometry args={[width - 0.14, stepRise * 0.92, stepRun + 0.02]} />
-            </mesh>
-            <mesh
-              position={[0, syTop - 0.025, sz]}
-              material={MAT_FLOOR_GRANITE}
-              userData={{ noCollide: true }}
-              receiveShadow
-            >
-              <boxGeometry args={[width - 0.1, 0.05, stepRun + 0.05]} />
-            </mesh>
-          </group>
-        );
-      })}
-
-      {/* Twin Sloped Steel Handrails with Mid Rail & Newel Posts */}
-      {[-width / 2 + 0.07, width / 2 - 0.07].map((rx, idx) => (
-        <group key={`rail-${idx}`} position={[rx, 0, 0]}>
-          <mesh
-            position={[0, totalRise / 2 + railHeight, 0]}
-            rotation={[angle, 0, 0]}
-            material={MAT_METAL_STEEL}
-          >
-            <boxGeometry args={[0.06, 0.06, rampLen + 0.12]} />
-          </mesh>
-          <mesh
-            position={[0, totalRise / 2 + railHeight * 0.52, 0]}
-            rotation={[angle, 0, 0]}
-            material={MAT_METAL_DARK}
-          >
-            <boxGeometry args={[0.035, 0.035, rampLen + 0.06]} />
-          </mesh>
-          {[0, 0.5, 1].map((t, pi) => (
-            <mesh
-              key={`post-${pi}`}
-              position={[
-                0,
-                t * totalRise + railHeight / 2,
-                totalRun / 2 - t * totalRun,
-              ]}
-              material={MAT_METAL_DARK}
-            >
-              <boxGeometry args={[0.06, railHeight, 0.06]} />
-            </mesh>
-          ))}
-        </group>
-      ))}
+          geometry={risersNoCollideGeo}
+          material={MAT_STAIR_TREAD}
+          userData={{ noCollide: true }}
+          receiveShadow
+        />
+      )}
+      {treadsNoCollideGeo && (
+        <mesh
+          geometry={treadsNoCollideGeo}
+          material={MAT_FLOOR_GRANITE}
+          userData={{ noCollide: true }}
+          receiveShadow
+        />
+      )}
+      {steelRailGeo && <mesh geometry={steelRailGeo} material={MAT_METAL_STEEL} />}
+      {darkRailGeo && <mesh geometry={darkRailGeo} material={MAT_METAL_DARK} />}
     </group>
   );
 };
@@ -610,46 +847,58 @@ export const StairwellGuardrail: React.FC<StairwellGuardrailProps> = ({
   length,
   openEnd = 'north',
 }) => {
-  const railH = 1.02;
-  const hw = width / 2;
-  const hl = length / 2;
+  const { steelGeo, darkGeo } = useMemo(() => {
+    const railH = 1.02;
+    const hw = width / 2;
+    const hl = length / 2;
 
-  const renderSpan = (
-    key: string,
-    pos: [number, number, number],
-    spanX: number,
-    spanZ: number
-  ) => (
-    <group key={key} position={pos}>
-      <mesh position={[0, railH, 0]} material={MAT_METAL_STEEL}>
-        <boxGeometry args={[spanX, 0.06, spanZ]} />
-      </mesh>
-      <mesh position={[0, railH * 0.55, 0]} material={MAT_METAL_DARK}>
-        <boxGeometry args={[spanX, 0.04, spanZ]} />
-      </mesh>
-    </group>
-  );
+    const spans: { pos: [number, number, number]; w: number; l: number }[] = [
+      { pos: [-hw, 0, 0], w: 0.06, l: length },
+      { pos: [hw, 0, 0], w: 0.06, l: length },
+    ];
+    if (openEnd !== 'north') spans.push({ pos: [0, 0, -hl], w: width, l: 0.06 });
+    if (openEnd !== 'south') spans.push({ pos: [0, 0, hl], w: width, l: 0.06 });
+
+    const steelSpecs: BoxSpec[] = spans.map((sp) => ({
+      pos: [sp.pos[0], railH, sp.pos[2]],
+      size: [sp.w, 0.06, sp.l],
+    }));
+
+    const darkSpecs: BoxSpec[] = [
+      ...spans.map((sp) => ({
+        pos: [sp.pos[0], railH * 0.55, sp.pos[2]] as [number, number, number],
+        size: [sp.w, 0.04, sp.l] as [number, number, number],
+      })),
+      ...(
+        [
+          [-hw, -hl],
+          [hw, -hl],
+          [-hw, hl],
+          [hw, hl],
+        ] as [number, number][]
+      ).map(([px, pz]) => ({
+        pos: [px, railH / 2, pz] as [number, number, number],
+        size: [0.08, railH, 0.08] as [number, number, number],
+      })),
+    ];
+
+    return {
+      steelGeo: buildMergedBoxes(steelSpecs),
+      darkGeo: buildMergedBoxes(darkSpecs),
+    };
+  }, [width, length, openEnd]);
+
+  useEffect(() => {
+    return () => {
+      steelGeo?.dispose();
+      darkGeo?.dispose();
+    };
+  }, [steelGeo, darkGeo]);
 
   return (
     <group position={position}>
-      {renderSpan('west-rail', [-hw, 0, 0], 0.06, length)}
-      {renderSpan('east-rail', [hw, 0, 0], 0.06, length)}
-      {openEnd !== 'north' && renderSpan('north-rail', [0, 0, -hl], width, 0.06)}
-      {openEnd !== 'south' && renderSpan('south-rail', [0, 0, hl], width, 0.06)}
-      {[
-        [-hw, -hl],
-        [hw, -hl],
-        [-hw, hl],
-        [hw, hl],
-      ].map(([px, pz], idx) => (
-        <mesh
-          key={`corner-post-${idx}`}
-          position={[px, railH / 2, pz]}
-          material={MAT_METAL_DARK}
-        >
-          <boxGeometry args={[0.08, railH, 0.08]} />
-        </mesh>
-      ))}
+      {steelGeo && <mesh geometry={steelGeo} material={MAT_METAL_STEEL} />}
+      {darkGeo && <mesh geometry={darkGeo} material={MAT_METAL_DARK} />}
     </group>
   );
 };
@@ -657,111 +906,143 @@ export const StairwellGuardrail: React.FC<StairwellGuardrailProps> = ({
 export const ClassroomSet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    {/* Teacher Desk */}
-    <mesh position={[0, 0.42, -3.2]} material={MAT_DESK_WOOD} castShadow receiveShadow>
-      <boxGeometry args={[2.2, 0.84, 0.9]} />
-    </mesh>
-    {/* Chalkboard */}
-    <mesh position={[0, 1.85, -4.4]} material={MAT_CHALKBOARD}>
-      <boxGeometry args={[4.4, 1.5, 0.08]} />
-    </mesh>
-    {/* Student Desk Rows */}
-    {[-1.1, 0.8, 2.7].map((rz, ri) => (
-      <group key={`row-${ri}`} position={[0, 0, rz]}>
-        {[-1.6, 1.6].map((rx, ci) => (
-          <mesh
-            key={`desk-${ci}`}
-            position={[rx, 0.38, 0]}
-            material={MAT_DESK_WOOD}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[2.2, 0.76, 0.7]} />
-          </mesh>
-        ))}
-      </group>
-    ))}
-    {/* Ceiling LED Panel */}
-    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-      <boxGeometry args={[2.6, 0.06, 1.2]} />
-    </mesh>
-  </group>
-);
+}> = ({ position, rotationY = 0 }) => {
+  const desksGeo = useMemo(() => {
+    const specs: BoxSpec[] = [{ pos: [0, 0.42, -3.2], size: [2.2, 0.84, 0.9] }];
+    for (const rz of [-1.1, 0.8, 2.7]) {
+      for (const rx of [-1.6, 1.6]) {
+        specs.push({ pos: [rx, 0.38, rz], size: [2.2, 0.76, 0.7] });
+      }
+    }
+    return buildMergedBoxes(specs);
+  }, []);
+
+  useEffect(() => () => desksGeo?.dispose(), [desksGeo]);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {desksGeo && <mesh geometry={desksGeo} material={MAT_DESK_WOOD} receiveShadow />}
+      <mesh position={[0, 1.85, -4.4]} material={MAT_CHALKBOARD}>
+        <boxGeometry args={[4.4, 1.5, 0.08]} />
+      </mesh>
+      <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+        <boxGeometry args={[2.6, 0.06, 1.2]} />
+      </mesh>
+    </group>
+  );
+};
 
 export const ComputerLabSet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    {[-2.2, 1.6].map((rz, ri) => (
-      <group key={`labrow-${ri}`} position={[0, 0, rz]}>
-        <mesh position={[0, 0.4, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
-          <boxGeometry args={[6.4, 0.8, 1.1]} />
-        </mesh>
-        {[-2.2, -0.75, 0.75, 2.2].map((mx, mi) => (
-          <mesh key={`mon-${mi}`} position={[mx, 1.05, 0]} material={MAT_SCREEN_GLOW}>
-            <boxGeometry args={[0.7, 0.45, 0.08]} />
-          </mesh>
-        ))}
-      </group>
-    ))}
-    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-      <boxGeometry args={[3.4, 0.06, 0.9]} />
-    </mesh>
-  </group>
-);
+}> = ({ position, rotationY = 0 }) => {
+  const { benchesGeo, screensGeo } = useMemo(() => {
+    const bSpecs: BoxSpec[] = [];
+    const sSpecs: BoxSpec[] = [];
+    for (const rz of [-2.2, 1.6]) {
+      bSpecs.push({ pos: [0, 0.4, rz], size: [6.4, 0.8, 1.1] });
+      for (const mx of [-2.2, -0.75, 0.75, 2.2]) {
+        sSpecs.push({ pos: [mx, 1.05, rz], size: [0.7, 0.45, 0.08] });
+      }
+    }
+    return { benchesGeo: buildMergedBoxes(bSpecs), screensGeo: buildMergedBoxes(sSpecs) };
+  }, []);
+
+  useEffect(
+    () => () => {
+      benchesGeo?.dispose();
+      screensGeo?.dispose();
+    },
+    [benchesGeo, screensGeo]
+  );
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {benchesGeo && <mesh geometry={benchesGeo} material={MAT_METAL_DARK} receiveShadow />}
+      {screensGeo && <mesh geometry={screensGeo} material={MAT_SCREEN_GLOW} />}
+      <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+        <boxGeometry args={[3.4, 0.06, 0.9]} />
+      </mesh>
+    </group>
+  );
+};
 
 export const LibraryBaySet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    {[-3.2, 0, 3.2].map((bx, i) => (
-      <mesh key={`shelf-${i}`} position={[bx, 1.15, -2.5]} material={MAT_DESK_WOOD} castShadow receiveShadow>
-        <boxGeometry args={[0.6, 2.3, 4.2]} />
+}> = ({ position, rotationY = 0 }) => {
+  const { shelvesGeo, tablesGeo } = useMemo(() => {
+    return {
+      shelvesGeo: buildMergedBoxes(
+        [-3.2, 0, 3.2].map((bx) => ({
+          pos: [bx, 1.15, -2.5] as [number, number, number],
+          size: [0.6, 2.3, 4.2] as [number, number, number],
+        }))
+      ),
+      tablesGeo: buildMergedBoxes(
+        [-2.2, 2.2].map((tx) => ({
+          pos: [tx, 0.4, 2.5] as [number, number, number],
+          size: [2.4, 0.8, 1.2] as [number, number, number],
+        }))
+      ),
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      shelvesGeo?.dispose();
+      tablesGeo?.dispose();
+    },
+    [shelvesGeo, tablesGeo]
+  );
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {shelvesGeo && <mesh geometry={shelvesGeo} material={MAT_DESK_WOOD} receiveShadow />}
+      {tablesGeo && <mesh geometry={tablesGeo} material={MAT_FLOOR_TILE} receiveShadow />}
+      <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+        <boxGeometry args={[3.2, 0.06, 1.0]} />
       </mesh>
-    ))}
-    {[-2.2, 2.2].map((tx, i) => (
-      <mesh key={`rtable-${i}`} position={[tx, 0.4, 2.5]} material={MAT_FLOOR_TILE} castShadow receiveShadow>
-        <boxGeometry args={[2.4, 0.8, 1.2]} />
-      </mesh>
-    ))}
-    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-      <boxGeometry args={[3.2, 0.06, 1.0]} />
-    </mesh>
-  </group>
-);
+    </group>
+  );
+};
 
 export const DiningTableSet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 0.42, 0]} material={MAT_FLOOR_TILE} castShadow receiveShadow>
-      <boxGeometry args={[2.2, 0.84, 1.2]} />
-    </mesh>
-    {[-0.85, 0.85].map((bz, i) => (
-      <mesh key={`bench-${i}`} position={[0, 0.24, bz]} material={MAT_METAL_STEEL} castShadow>
-        <boxGeometry args={[2.0, 0.48, 0.36]} />
+}> = ({ position, rotationY = 0 }) => {
+  const benchesGeo = useMemo(
+    () =>
+      buildMergedBoxes([
+        { pos: [0, 0.24, -0.85], size: [2.0, 0.48, 0.36] },
+        { pos: [0, 0.24, 0.85], size: [2.0, 0.48, 0.36] },
+      ]),
+    []
+  );
+  useEffect(() => () => benchesGeo?.dispose(), [benchesGeo]);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.42, 0]} material={MAT_FLOOR_TILE} receiveShadow>
+        <boxGeometry args={[2.2, 0.84, 1.2]} />
       </mesh>
-    ))}
-  </group>
-);
+      {benchesGeo && <mesh geometry={benchesGeo} material={MAT_METAL_STEEL} />}
+    </group>
+  );
+};
 
 export const HostelRoomSet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
 }> = ({ position, rotationY = 0 }) => (
   <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[-1.4, 0.28, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
+    <mesh position={[-1.4, 0.28, 0]} material={MAT_METAL_DARK} receiveShadow>
       <boxGeometry args={[1.1, 0.56, 2.2]} />
     </mesh>
     <mesh position={[-1.4, 0.6, 0]} material={MAT_BED_SHEET}>
       <boxGeometry args={[1.0, 0.12, 2.05]} />
     </mesh>
-    <mesh position={[1.3, 0.38, -0.5]} material={MAT_DESK_WOOD} castShadow>
+    <mesh position={[1.3, 0.38, -0.5]} material={MAT_DESK_WOOD}>
       <boxGeometry args={[1.1, 0.76, 0.7]} />
     </mesh>
   </group>
@@ -770,49 +1051,56 @@ export const HostelRoomSet: React.FC<{
 export const LoungeFurnitureSet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    {/* Sofa */}
-    <mesh position={[0, 0.32, -1.6]} material={MAT_SOFA_FABRIC} castShadow receiveShadow>
-      <boxGeometry args={[3.4, 0.64, 1.1]} />
-    </mesh>
-    <mesh position={[0, 0.72, -2.02]} material={MAT_SOFA_FABRIC} castShadow>
-      <boxGeometry args={[3.4, 0.55, 0.28]} />
-    </mesh>
-    {/* Coffee Table */}
-    <mesh position={[0, 0.25, 0]} material={MAT_DESK_WOOD} castShadow receiveShadow>
-      <boxGeometry args={[2.0, 0.5, 1.1]} />
-    </mesh>
-    {/* Ceiling LED */}
-    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-      <boxGeometry args={[2.8, 0.06, 0.8]} />
-    </mesh>
-  </group>
-);
+}> = ({ position, rotationY = 0 }) => {
+  const sofaGeo = useMemo(
+    () =>
+      buildMergedBoxes([
+        { pos: [0, 0.32, -1.6], size: [3.4, 0.64, 1.1] },
+        { pos: [0, 0.72, -2.02], size: [3.4, 0.55, 0.28] },
+      ]),
+    []
+  );
+  useEffect(() => () => sofaGeo?.dispose(), [sofaGeo]);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {sofaGeo && <mesh geometry={sofaGeo} material={MAT_SOFA_FABRIC} receiveShadow />}
+      <mesh position={[0, 0.25, 0]} material={MAT_DESK_WOOD} receiveShadow>
+        <boxGeometry args={[2.0, 0.5, 1.1]} />
+      </mesh>
+      <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+        <boxGeometry args={[2.8, 0.06, 0.8]} />
+      </mesh>
+    </group>
+  );
+};
 
 export const ConferenceTableSet: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 0.42, 0]} material={MAT_DESK_WOOD} castShadow receiveShadow>
-      <boxGeometry args={[4.8, 0.84, 1.8]} />
-    </mesh>
-    {[-1.5, 0, 1.5].map((cx, i) => (
-      <React.Fragment key={`conf-ch-${i}`}>
-        <mesh position={[cx, 0.28, -1.25]} material={MAT_METAL_DARK} castShadow>
-          <boxGeometry args={[0.6, 0.56, 0.55]} />
-        </mesh>
-        <mesh position={[cx, 0.28, 1.25]} material={MAT_METAL_DARK} castShadow>
-          <boxGeometry args={[0.6, 0.56, 0.55]} />
-        </mesh>
-      </React.Fragment>
-    ))}
-    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-      <boxGeometry args={[3.8, 0.06, 1.0]} />
-    </mesh>
-  </group>
-);
+}> = ({ position, rotationY = 0 }) => {
+  const chairsGeo = useMemo(() => {
+    const specs: BoxSpec[] = [];
+    for (const cx of [-1.5, 0, 1.5]) {
+      specs.push({ pos: [cx, 0.28, -1.25], size: [0.6, 0.56, 0.55] });
+      specs.push({ pos: [cx, 0.28, 1.25], size: [0.6, 0.56, 0.55] });
+    }
+    return buildMergedBoxes(specs);
+  }, []);
+  useEffect(() => () => chairsGeo?.dispose(), [chairsGeo]);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.42, 0]} material={MAT_DESK_WOOD} receiveShadow>
+        <boxGeometry args={[4.8, 0.84, 1.8]} />
+      </mesh>
+      {chairsGeo && <mesh geometry={chairsGeo} material={MAT_METAL_DARK} />}
+      <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+        <boxGeometry args={[3.8, 0.06, 1.0]} />
+      </mesh>
+    </group>
+  );
+};
 
 export const WorkshopMachinerySet: React.FC<{
   position: [number, number, number];
@@ -820,17 +1108,17 @@ export const WorkshopMachinerySet: React.FC<{
 }> = ({ position, rotationY = 0 }) => (
   <group position={position} rotation={[0, rotationY, 0]}>
     {/* Heavy Lathe / Engineering Workbench */}
-    <mesh position={[0, 0.55, -1.4]} material={MAT_METAL_STEEL} castShadow receiveShadow>
+    <mesh position={[0, 0.55, -1.4]} material={MAT_METAL_STEEL} receiveShadow>
       <boxGeometry args={[4.4, 1.1, 1.2]} />
     </mesh>
-    <mesh position={[-1.4, 1.45, -1.4]} material={MAT_METAL_DARK} castShadow>
+    <mesh position={[-1.4, 1.45, -1.4]} material={MAT_METAL_DARK}>
       <boxGeometry args={[1.1, 0.7, 0.85]} />
     </mesh>
-    <mesh position={[1.2, 1.38, -1.4]} material={MAT_SAFETY_YELLOW} castShadow>
+    <mesh position={[1.2, 1.38, -1.4]} material={MAT_SAFETY_YELLOW}>
       <boxGeometry args={[1.2, 0.55, 0.7]} />
     </mesh>
     {/* Drafting / Assembly Table */}
-    <mesh position={[0, 0.45, 1.4]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+    <mesh position={[0, 0.45, 1.4]} material={MAT_DESK_WOOD} receiveShadow>
       <boxGeometry args={[3.6, 0.9, 1.1]} />
     </mesh>
     <mesh position={[0, 3.3, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
@@ -847,19 +1135,19 @@ export const GymEquipmentSet: React.FC<{
     {/* Twin Treadmills */}
     {[-1.2, 1.2].map((tx, i) => (
       <group key={`tread-${i}`} position={[tx, 0, -1.2]}>
-        <mesh position={[0, 0.14, 0]} material={MAT_METAL_DARK} castShadow>
+        <mesh position={[0, 0.14, 0]} material={MAT_METAL_DARK}>
           <boxGeometry args={[0.9, 0.28, 2.0]} />
         </mesh>
-        <mesh position={[0, 0.8, -0.85]} material={MAT_METAL_STEEL} castShadow>
+        <mesh position={[0, 0.8, -0.85]} material={MAT_METAL_STEEL}>
           <boxGeometry args={[0.9, 1.1, 0.2]} />
         </mesh>
       </group>
     ))}
     {/* Weight Bench & Dumbbell Rack */}
-    <mesh position={[0, 0.25, 1.3]} material={MAT_SOFA_FABRIC} castShadow>
+    <mesh position={[0, 0.25, 1.3]} material={MAT_SOFA_FABRIC}>
       <boxGeometry args={[1.6, 0.5, 0.65]} />
     </mesh>
-    <mesh position={[2.2, 0.48, 1.3]} material={MAT_METAL_DARK} castShadow>
+    <mesh position={[2.2, 0.48, 1.3]} material={MAT_METAL_DARK}>
       <boxGeometry args={[1.8, 0.96, 0.6]} />
     </mesh>
   </group>
@@ -871,7 +1159,7 @@ export const CafeteriaCounterSet: React.FC<{
   width?: number;
 }> = ({ position, rotationY = 0, width = 16 }) => (
   <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 0.55, 0]} material={MAT_METAL_STEEL} castShadow receiveShadow>
+    <mesh position={[0, 0.55, 0]} material={MAT_METAL_STEEL} receiveShadow>
       <boxGeometry args={[width, 1.1, 1.2]} />
     </mesh>
     <mesh position={[0, 1.14, 0]} material={MAT_FLOOR_GRANITE}>
@@ -889,7 +1177,7 @@ export const LockerBankSet: React.FC<{
   rotationY?: number;
 }> = ({ position, rotationY = 0 }) => (
   <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 0.95, 0]} material={MAT_METAL_STEEL} castShadow receiveShadow>
+    <mesh position={[0, 0.95, 0]} material={MAT_METAL_STEEL} receiveShadow>
       <boxGeometry args={[3.8, 1.9, 0.55]} />
     </mesh>
     <mesh position={[0, 1.45, 0.29]} material={MAT_METAL_DARK} userData={{ noCollide: true }}>
@@ -903,7 +1191,7 @@ export const PowerSubstationSet: React.FC<{
   rotationY?: number;
 }> = ({ position, rotationY = 0 }) => (
   <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 1.1, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
+    <mesh position={[0, 1.1, 0]} material={MAT_METAL_DARK} receiveShadow>
       <boxGeometry args={[3.4, 2.2, 1.1]} />
     </mesh>
     <mesh position={[-0.7, 1.5, 0.57]} material={MAT_SCREEN_GLOW} userData={{ noCollide: true }}>

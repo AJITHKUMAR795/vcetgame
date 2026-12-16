@@ -16,8 +16,9 @@ import { AppMode, GraphicsQuality } from '@/game/types';
 import { Building, NavigationRoute, RoadSegment, TreeItem } from '@/types/campus';
 import { SolarState } from '@/utils/solarTime';
 
-const GraphicsSync: React.FC<{ isHighGraphics: boolean }> = ({
+const GraphicsSync: React.FC<{ isHighGraphics: boolean; isExplorer: boolean }> = ({
   isHighGraphics,
+  isExplorer,
 }) => {
   const { gl } = useThree();
 
@@ -28,9 +29,9 @@ const GraphicsSync: React.FC<{ isHighGraphics: boolean }> = ({
         window.innerWidth < 900);
     gl.shadowMap.enabled = isHighGraphics && !isTouchViewport;
     gl.shadowMap.needsUpdate = true;
-    const maxDpr = isTouchViewport ? 1.25 : isHighGraphics ? 2 : 1;
+    const maxDpr = isTouchViewport ? 1.2 : isHighGraphics ? (isExplorer ? 2 : 1.35) : 1;
     gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
-  }, [gl, isHighGraphics]);
+  }, [gl, isHighGraphics, isExplorer]);
 
   return null;
 };
@@ -78,7 +79,7 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
     <div className="w-full h-full relative select-none touch-none">
       <Canvas
         shadows={isHighGraphics}
-        dpr={isHighGraphics ? [1, 2] : [0.75, 1]}
+        dpr={isHighGraphics ? (isExplorer ? [1, 2] : [1, 1.35]) : [0.75, 1]}
         camera={{
           position: [-20, 160, 220],
           fov: 45,
@@ -91,10 +92,10 @@ export const CampusCanvas: React.FC<CampusCanvasProps> = ({
           alpha: false,
         }}
       >
-        <GraphicsSync isHighGraphics={isHighGraphics} />
+        <GraphicsSync isHighGraphics={isHighGraphics} isExplorer={isExplorer} />
         <Suspense fallback={null}>
           {/* Dynamic Solar Lighting calculated for Erode */}
-          <CampusLighting solarState={solarState} />
+          <CampusLighting solarState={solarState} shadowMapSize={isExplorer ? 2048 : 1024} />
 
           {/* Static Campus World Geometry (Shared Visuals + BVH Collision Source) */}
           <group ref={campusWorldRef} name="campus-static-world">

@@ -15,6 +15,9 @@ export const WEAPONS: Record<WeaponId, WeaponConfig> = {
     spread: 0.008,
     recoilKick: 0.09,
     color: '#38bdf8',
+    hasScope: true,
+    scopeFov: 34,
+    scopeSpread: 0.0014,
   },
   smg: {
     id: 'smg',

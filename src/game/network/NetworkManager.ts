@@ -17,7 +17,9 @@ import {
   RemotePlayerState,
   ShootEvent,
   TeamId,
+  Vec3,
   WeaponId,
+  WindowUpdateEvent,
 } from '../types';
 
 type PlayersListener = (players: RemotePlayerState[]) => void;
@@ -32,6 +34,8 @@ type RespawnedListener = (event: PlayerRespawnedEvent) => void;
 type MatchUpdateListener = (match: MatchSnapshot) => void;
 type MatchEndedListener = (event: MatchEndedEvent) => void;
 type MatchStartedListener = (event: MatchStartedEvent) => void;
+type WindowUpdatedListener = (event: WindowUpdateEvent) => void;
+type WindowsSyncListener = (windowHits: Record<string, number>) => void;
 
 const SEND_INTERVAL_MS = 40; // 25 ticks per second
 const PING_INTERVAL_MS = 2000;
@@ -98,6 +102,8 @@ export class NetworkManager {
   private matchUpdateListeners = new Set<MatchUpdateListener>();
   private matchEndedListeners = new Set<MatchEndedListener>();
   private matchStartedListeners = new Set<MatchStartedListener>();
+  private windowUpdatedListeners = new Set<WindowUpdatedListener>();
+  private windowsSyncListeners = new Set<WindowsSyncListener>();
 
   getStatus(): NetworkStatus {
     return this.status;
@@ -187,9 +193,13 @@ export class NetworkManager {
         selfTeam: TeamId;
         match?: MatchSnapshot;
         players: RemotePlayerState[];
+        windowHits?: Record<string, number>;
       }) => {
         if (data.selfId) this.localPlayerId = data.selfId;
         if (data.selfTeam) this.setSelfTeam(data.selfTeam);
+        if (data.windowHits) {
+          this.windowsSyncListeners.forEach((cb) => cb(data.windowHits!));
+        }
         if (data.match) {
           this.latestInvasion = data.match.invasion || null;
           this.matchUpdateListeners.forEach((cb) => cb(data.match!));
@@ -339,7 +349,7 @@ export class NetworkManager {
       this.matchEndedListeners.forEach((cb) => cb(event));
     });
 
-    socket.on('match:started', (event: MatchStartedEvent) => {
+    socket.on('match:started', (event: MatchStartedEvent & { windowHits?: Record<string, number> }) => {
       this.remotePlayers.clear();
       for (const p of event.players || []) {
         if (p.id !== this.localPlayerId) {
@@ -347,7 +357,13 @@ export class NetworkManager {
         }
       }
       this.emitPlayers();
+      this.windowsSyncListeners.forEach((cb) => cb(event.windowHits || {}));
       this.matchStartedListeners.forEach((cb) => cb(event));
+    });
+
+    socket.on('window:updated', (event: WindowUpdateEvent) => {
+      if (!event?.windowId) return;
+      this.windowUpdatedListeners.forEach((cb) => cb(event));
     });
 
     socket.on('connect_error', () => {
@@ -425,6 +441,12 @@ export class NetworkManager {
     }
   }
 
+  sendWindowHit(windowId: string, hitPoint: Vec3): void {
+    if (this.socket && this.socket.connected) {
+      this.socket.emit('window:hit', { windowId, hitPoint });
+    }
+  }
+
   onPlayersUpdate(listener: PlayersListener): () => void {
     this.playersListeners.add(listener);
     listener(this.getRemotePlayers());
@@ -487,6 +509,16 @@ export class NetworkManager {
   onMatchStarted(listener: MatchStartedListener): () => void {
     this.matchStartedListeners.add(listener);
     return () => this.matchStartedListeners.delete(listener);
+  }
+
+  onWindowUpdated(listener: WindowUpdatedListener): () => void {
+    this.windowUpdatedListeners.add(listener);
+    return () => this.windowUpdatedListeners.delete(listener);
+  }
+
+  onWindowsSync(listener: WindowsSyncListener): () => void {
+    this.windowsSyncListeners.add(listener);
+    return () => this.windowsSyncListeners.delete(listener);
   }
 
   private startPingLoop(): void {

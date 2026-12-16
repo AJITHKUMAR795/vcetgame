@@ -54,9 +54,12 @@ const _tangent2 = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
 const _playerHitPoint = new THREE.Vector3();
 const _playerRaycaster = new THREE.Raycaster();
+const _glassRaycaster = new THREE.Raycaster();
 const _pointBlankBox = new THREE.Box3();
 const _hitboxScratch: THREE.Mesh[] = [];
+const _glassScratch: THREE.Mesh[] = [];
 const _rayHitsScratch: THREE.Intersection[] = [];
+const _glassHitsScratch: THREE.Intersection[] = [];
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
 function disposeObject3DResources(root: THREE.Object3D | null): void {
@@ -74,10 +77,19 @@ function disposeObject3DResources(root: THREE.Object3D | null): void {
 }
 
 export const WeaponSystem: React.FC = () => {
-  const { camera, gl, scene } = useThree();
+  const {
+    camera,
+    gl,
+    scene,
+  } = useThree();
   const {
     campusColliderRef,
     remoteHitboxMeshesRef,
+    breakableGlassMeshesRef,
+    damageWindow,
+    isScopedRef,
+    setScoped,
+    toggleScoped,
     hitmarkerRef,
     pushFloatingDamageNumber,
     hitBot,
@@ -154,6 +166,8 @@ export const WeaponSystem: React.FC = () => {
   const flashTimerRef = useRef(0);
   const bobClockRef = useRef(0);
   const reloadAnimRef = useRef(0);
+  const scopeBlendRef = useRef(0);
+  const rmbDownAtRef = useRef(0);
 
   const activeWeapon = WEAPONS[playerStats.activeWeaponId];
 
@@ -274,7 +288,7 @@ export const WeaponSystem: React.FC = () => {
   );
 
   const spawnImpactSparks = useCallback(
-    (point: THREE.Vector3, normal: THREE.Vector3) => {
+    (point: THREE.Vector3, normal: THREE.Vector3, count = 12, speedMult = 1) => {
       // Build orthonormal basis around hit surface normal
       if (Math.abs(normal.y) < 0.9) {
         _tangent1.set(0, 1, 0).cross(normal).normalize();
@@ -283,7 +297,7 @@ export const WeaponSystem: React.FC = () => {
       }
       _tangent2.crossVectors(normal, _tangent1).normalize();
 
-      const sparkCount = 12;
+      const sparkCount = count;
       for (let i = 0; i < sparkCount; i++) {
         const idx = sparkCursorRef.current;
         sparkCursorRef.current = (idx + 1) % SPARK_POOL_SIZE;
@@ -291,13 +305,13 @@ export const WeaponSystem: React.FC = () => {
 
         slot.active = true;
         slot.age = 0;
-        slot.maxAge = 0.22 + Math.random() * 0.18;
+        slot.maxAge = (0.22 + Math.random() * 0.18) * (speedMult > 1 ? 1.25 : 1);
         slot.pos.copy(point).addScaledVector(normal, 0.04);
 
         const angle = Math.random() * Math.PI * 2;
         const radial = 0.35 + Math.random() * 0.75;
         const out = 0.45 + Math.random() * 0.85;
-        const speed = 4.5 + Math.random() * 6.5;
+        const speed = (4.5 + Math.random() * 6.5) * speedMult;
 
         _sparkVelDir
           .set(0, 0, 0)
@@ -375,12 +389,17 @@ export const WeaponSystem: React.FC = () => {
     camera.getWorldPosition(_rayOrigin);
     camera.getWorldDirection(_rayDir);
 
-    // Apply subtle movement + weapon spread
+    // Apply subtle movement + weapon spread (precision tightened when scoped)
     const speedXZ = Math.hypot(
       playerTransformRef.current.velocity[0],
       playerTransformRef.current.velocity[2]
     );
-    const totalSpread = weapon.spread + (speedXZ > 0.5 ? 0.008 : 0);
+    const baseSpread =
+      isScopedRef.current && weapon.scopeSpread !== undefined
+        ? weapon.scopeSpread
+        : weapon.spread;
+    const totalSpread =
+      baseSpread + (speedXZ > 0.5 ? (isScopedRef.current ? 0.002 : 0.008) : 0);
     if (totalSpread > 0) {
       _spreadVec.set(
         (Math.random() - 0.5) * totalSpread,
@@ -396,7 +415,30 @@ export const WeaponSystem: React.FC = () => {
       0.01,
       weapon.range
     );
-    const maxPlayerDist = worldHit ? worldHit.distance : weapon.range;
+    const maxWorldDist = worldHit ? worldHit.distance : weapon.range;
+
+    // Test against unbroken breakable window glass panes
+    let glassHit: THREE.Intersection | null = null;
+    if (breakableGlassMeshesRef.current.size > 0) {
+      _glassScratch.length = 0;
+      for (const gm of breakableGlassMeshesRef.current) {
+        if (gm.visible) {
+          _glassScratch.push(gm);
+        }
+      }
+      if (_glassScratch.length > 0) {
+        _glassRaycaster.set(_rayOrigin, _rayDir);
+        _glassRaycaster.near = 0.01;
+        _glassRaycaster.far = maxWorldDist;
+        _glassHitsScratch.length = 0;
+        _glassRaycaster.intersectObjects(_glassScratch, false, _glassHitsScratch);
+        if (_glassHitsScratch.length > 0 && _glassHitsScratch[0].distance < maxWorldDist) {
+          glassHit = _glassHitsScratch[0];
+        }
+      }
+    }
+
+    const maxPlayerDist = glassHit ? glassHit.distance : maxWorldDist;
 
     // Test against remote player & invasion bot hitboxes before wall distance (zero allocations)
     let hitTargetId: string | null = null;
@@ -520,6 +562,23 @@ export const WeaponSystem: React.FC = () => {
         hitPoint: [_hitPoint.x, _hitPoint.y, _hitPoint.z],
         weaponId,
       });
+    } else if (glassHit) {
+      _hitPoint.copy(glassHit.point);
+      if (glassHit.face?.normal) {
+        _hitNormal.copy(glassHit.face.normal).normalize();
+      } else {
+        _hitNormal.copy(_rayDir).negate();
+      }
+      if (_hitNormal.dot(_rayDir) > 0) {
+        _hitNormal.negate();
+      }
+      const wid = glassHit.object.userData?.windowId as string | undefined;
+      const nextHits = wid
+        ? damageWindow(wid, [_hitPoint.x, _hitPoint.y, _hitPoint.z])
+        : 1;
+      const shattered = nextHits >= 3;
+      soundEngine.playGlassHit(shattered);
+      spawnImpactSparks(_hitPoint, _hitNormal, shattered ? 24 : 10, shattered ? 1.35 : 0.9);
     } else if (worldHit) {
       _hitPoint.copy(worldHit.point);
       if (worldHit.face?.normal) {
@@ -565,6 +624,9 @@ export const WeaponSystem: React.FC = () => {
     playerTransformRef,
     campusColliderRef,
     remoteHitboxMeshesRef,
+    breakableGlassMeshesRef,
+    damageWindow,
+    isScopedRef,
     hitmarkerRef,
     hitBot,
     pushFloatingDamageNumber,
@@ -593,18 +655,47 @@ export const WeaponSystem: React.FC = () => {
     };
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
-      startMouseFire();
+      if (e.button === 0) {
+        startMouseFire();
+      }
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      startMouseFire();
+      if (e.button === 0) {
+        startMouseFire();
+      } else if (e.button === 2) {
+        if (document.pointerLockElement !== gl.domElement) return;
+        if (!WEAPONS[playerStatsRef.current.activeWeaponId].hasScope) return;
+        e.preventDefault();
+        if (isScopedRef.current) {
+          rmbDownAtRef.current = 0;
+          setScoped(false);
+        } else {
+          rmbDownAtRef.current = performance.now();
+          setScoped(true);
+        }
+      }
     };
 
     const handleButtonUp = (e: MouseEvent | PointerEvent) => {
       if (e.button === 0) {
         isMouseDownRef.current = false;
+      } else if (e.button === 2 && rmbDownAtRef.current > 0) {
+        const heldMs = performance.now() - rmbDownAtRef.current;
+        rmbDownAtRef.current = 0;
+        // Hold-to-ADS (>= 190ms) releases cleanly on up; quick tap toggles!
+        if (heldMs >= 190) {
+          setScoped(false);
+        }
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      if (
+        document.pointerLockElement === gl.domElement ||
+        matchPhaseRef.current === 'playing'
+      ) {
+        e.preventDefault();
       }
     };
 
@@ -631,6 +722,10 @@ export const WeaponSystem: React.FC = () => {
           tryShoot();
         }
       }
+      if (e.code === 'KeyQ' && !e.repeat) {
+        if (document.pointerLockElement !== gl.domElement) return;
+        toggleScoped();
+      }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -651,6 +746,7 @@ export const WeaponSystem: React.FC = () => {
     window.addEventListener('mouseup', handleButtonUp);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('mousemove', handlePointerMove);
+    window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', resetInputs);
@@ -663,12 +759,13 @@ export const WeaponSystem: React.FC = () => {
       window.removeEventListener('mouseup', handleButtonUp);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('mousemove', handlePointerMove);
+      window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', resetInputs);
       document.removeEventListener('pointerlockchange', resetInputs);
     };
-  }, [gl, tryShoot]);
+  }, [gl, tryShoot, playerStatsRef, isScopedRef, setScoped, toggleScoped]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -710,16 +807,28 @@ export const WeaponSystem: React.FC = () => {
       1 - Math.exp(-10 * dt)
     );
 
+    const targetScope = isScopedRef.current && liveWeapon.hasScope && !liveStats.isReloading ? 1 : 0;
+    scopeBlendRef.current = THREE.MathUtils.lerp(
+      scopeBlendRef.current,
+      targetScope,
+      1 - Math.exp(-18 * dt)
+    );
+    const sb = scopeBlendRef.current;
+
     if (weaponPivotRef.current) {
+      weaponPivotRef.current.visible = sb < 0.72;
+      const hipX = 0.24 + bobX * (1 - sb * 0.85) - reloadAnimRef.current * 0.05;
+      const hipY = -0.21 + bobY * (1 - sb * 0.85) - reloadAnimRef.current * 0.14;
+      const hipZ = -0.44 + recoilZRef.current * (1 - sb * 0.5) + reloadAnimRef.current * 0.06;
       weaponPivotRef.current.position.set(
-        0.24 + bobX - reloadAnimRef.current * 0.05,
-        -0.21 + bobY - reloadAnimRef.current * 0.14,
-        -0.44 + recoilZRef.current + reloadAnimRef.current * 0.06
+        THREE.MathUtils.lerp(hipX, 0, sb),
+        THREE.MathUtils.lerp(hipY, -0.092, sb),
+        THREE.MathUtils.lerp(hipZ, -0.27, sb)
       );
       weaponPivotRef.current.rotation.set(
-        recoilPitchRef.current - reloadAnimRef.current * 0.52,
+        recoilPitchRef.current * (1 - sb * 0.55) - reloadAnimRef.current * 0.52,
         reloadAnimRef.current * 0.35,
-        recoilRollRef.current + reloadAnimRef.current * 0.42
+        recoilRollRef.current * (1 - sb * 0.6) + reloadAnimRef.current * 0.42
       );
     }
 
@@ -816,10 +925,34 @@ export const WeaponSystem: React.FC = () => {
           0.01,
           liveWeapon.range
         );
-        const maxAimDist = worldAimHit ? worldAimHit.distance : liveWeapon.range;
+        let maxAimDist = worldAimHit ? worldAimHit.distance : liveWeapon.range;
+
+        let aimingGlass = false;
+        let glassAimHit: THREE.Intersection | null = null;
+        if (breakableGlassMeshesRef.current.size > 0) {
+          _glassScratch.length = 0;
+          for (const gm of breakableGlassMeshesRef.current) {
+            if (gm.visible) _glassScratch.push(gm);
+          }
+          if (_glassScratch.length > 0) {
+            _glassRaycaster.set(_rayOrigin, _rayDir);
+            _glassRaycaster.near = 0.01;
+            _glassRaycaster.far = maxAimDist;
+            _glassHitsScratch.length = 0;
+            _glassRaycaster.intersectObjects(_glassScratch, false, _glassHitsScratch);
+            if (_glassHitsScratch.length > 0 && _glassHitsScratch[0].distance < maxAimDist) {
+              glassAimHit = _glassHitsScratch[0];
+              maxAimDist = glassAimHit.distance;
+            }
+          }
+        }
 
         let aimingHostile = false;
-        let aimDist = worldAimHit ? worldAimHit.distance : -1;
+        let aimDist = glassAimHit
+          ? glassAimHit.distance
+          : worldAimHit
+          ? worldAimHit.distance
+          : -1;
 
         if (remoteHitboxMeshesRef.current.size > 0) {
           _hitboxScratch.length = 0;
@@ -862,7 +995,16 @@ export const WeaponSystem: React.FC = () => {
           }
         }
 
-        if (!aimingHostile && worldAimHit) {
+        if (!aimingHostile && glassAimHit) {
+          aimingGlass = true;
+          _hitPoint.copy(glassAimHit.point);
+          if (glassAimHit.face?.normal) {
+            _aimHitNormal.copy(glassAimHit.face.normal).normalize();
+            if (_aimHitNormal.dot(_rayDir) > 0) _aimHitNormal.negate();
+          } else {
+            _aimHitNormal.copy(_rayDir).negate();
+          }
+        } else if (!aimingHostile && worldAimHit) {
           _hitPoint.copy(worldAimHit.point);
           if (worldAimHit.face?.normal) {
             _aimHitNormal.copy(worldAimHit.face.normal).normalize();
@@ -873,14 +1015,14 @@ export const WeaponSystem: React.FC = () => {
         }
 
         if (aimDist > 0) {
-          aimGrp.visible = true;
+          aimGrp.visible = !isScopedRef.current;
           aimGrp.position.copy(_hitPoint).addScaledVector(_aimHitNormal, 0.03);
           _aimQuat.setFromUnitVectors(_zAxis, _aimHitNormal);
           aimGrp.quaternion.copy(_aimQuat);
           const s = Math.max(0.45, Math.min(2.4, aimDist * 0.055));
           aimGrp.scale.setScalar(s);
 
-          const aimHex = aimingHostile ? '#ef4444' : '#22d3ee';
+          const aimHex = aimingHostile ? '#ef4444' : aimingGlass ? '#7dd3fc' : '#22d3ee';
           if (aimBar1Ref.current) {
             (aimBar1Ref.current.material as THREE.MeshBasicMaterial).color.set(aimHex);
           }
@@ -963,19 +1105,56 @@ export const WeaponSystem: React.FC = () => {
             />
           </mesh>
 
-          {/* Holographic Reflex Sight Frame */}
-          <mesh position={[0, 0.082, 0.02]}>
-            <boxGeometry args={[0.036, 0.032, 0.055]} />
-            <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.25} />
-          </mesh>
-          <mesh position={[0, 0.084, 0.02]}>
-            <boxGeometry args={[0.024, 0.02, 0.004]} />
-            <meshBasicMaterial
-              color={activeWeapon.color}
-              transparent
-              opacity={0.45}
-            />
-          </mesh>
+          {/* Rifle Optical Scope OR SMG/Pistol Holographic Reflex Sight */}
+          {!isPistol && !isSmg ? (
+            <group position={[0, 0.088, 0]}>
+              {/* Scope Rail Mounts */}
+              <mesh position={[0, -0.022, 0.04]}>
+                <boxGeometry args={[0.028, 0.018, 0.14]} />
+                <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.25} />
+              </mesh>
+              {/* Main Scope Tube */}
+              <mesh position={[0, 0.002, -0.01]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.017, 0.017, 0.21, 14]} />
+                <meshStandardMaterial color="#0f172a" metalness={0.85} roughness={0.22} />
+              </mesh>
+              {/* Flared Front Objective Housing */}
+              <mesh position={[0, 0.002, -0.115]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.024, 0.018, 0.055, 14]} />
+                <meshStandardMaterial color="#1e293b" metalness={0.85} roughness={0.22} />
+              </mesh>
+              {/* Ocular Eyepiece Ring */}
+              <mesh position={[0, 0.002, 0.102]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.021, 0.018, 0.035, 14]} />
+                <meshStandardMaterial color="#1e293b" metalness={0.85} roughness={0.22} />
+              </mesh>
+              {/* Elevation Turret Knob */}
+              <mesh position={[0, 0.024, 0.0]}>
+                <cylinderGeometry args={[0.009, 0.009, 0.014, 10]} />
+                <meshStandardMaterial color="#334155" metalness={0.8} roughness={0.25} />
+              </mesh>
+              {/* Illuminated Cyan Optic Lens */}
+              <mesh position={[0, 0.002, 0.118]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.016, 0.016, 0.004, 14]} />
+                <meshBasicMaterial color="#38bdf8" transparent opacity={0.62} />
+              </mesh>
+            </group>
+          ) : (
+            <>
+              <mesh position={[0, 0.082, 0.02]}>
+                <boxGeometry args={[0.036, 0.032, 0.055]} />
+                <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.25} />
+              </mesh>
+              <mesh position={[0, 0.084, 0.02]}>
+                <boxGeometry args={[0.024, 0.02, 0.004]} />
+                <meshBasicMaterial
+                  color={activeWeapon.color}
+                  transparent
+                  opacity={0.45}
+                />
+              </mesh>
+            </>
+          )}
 
           {/* Ergonomic Pistol Grip */}
           <mesh position={[0, -0.078, 0.095]} rotation={[0.28, 0, 0]}>

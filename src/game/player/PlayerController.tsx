@@ -9,6 +9,7 @@ import { CampusCollider } from './CampusCollider';
 import { ARENA_COVER_PROPS } from '../mapConfig';
 import { networkManager } from '../network/NetworkManager';
 import { soundEngine } from '../audio/SoundEngine';
+import { WEAPONS } from '../weapons/weaponsConfig';
 
 const JUMP_PADS = ARENA_COVER_PROPS.filter((p) => p.type === 'jump-pad');
 
@@ -35,6 +36,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     mobileInputRef,
     isDebugCoordsEnabled,
     setDebugCoords,
+    isScopedRef,
   } = useGame();
 
   const keysRef = useRef<Record<string, boolean>>({});
@@ -125,8 +127,11 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement !== gl.domElement) return;
       const t = playerTransformRef.current;
+      const scopeSensMult = isScopedRef.current ? 0.48 : 1.0;
       const sens =
-        PLAYER_PHYSICS.mouseSensitivity * settingsRef.current.mouseSensitivity;
+        PLAYER_PHYSICS.mouseSensitivity *
+        settingsRef.current.mouseSensitivity *
+        scopeSensMult;
       t.yaw -= e.movementX * sens;
       t.pitch = Math.max(
         -PLAYER_PHYSICS.maxPitch,
@@ -209,14 +214,18 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
 
     const isSprinting =
       canMove &&
+      !isScopedRef.current &&
       ((Boolean(keys['ShiftLeft'] || keys['ShiftRight']) && moveForward > 0) ||
         (mob.isSprinting && Math.hypot(mob.moveX, mob.moveZ) > 0.2));
     t.isSprinting = isSprinting;
 
     const inputMag = Math.min(1, Math.hypot(moveForward, moveRight));
-    const targetSpeed =
-      (isSprinting ? PLAYER_PHYSICS.sprintSpeed : PLAYER_PHYSICS.walkSpeed) *
-      (inputMag > 0 ? inputMag : 1);
+    const moveMaxSpeed = isSprinting
+      ? PLAYER_PHYSICS.sprintSpeed
+      : isScopedRef.current
+      ? 5.5
+      : PLAYER_PHYSICS.walkSpeed;
+    const targetSpeed = moveMaxSpeed * (inputMag > 0 ? inputMag : 1);
 
     forwardVec.current.set(-Math.sin(t.yaw), 0, -Math.cos(t.yaw));
     rightVec.current.set(Math.cos(t.yaw), 0, -Math.sin(t.yaw));
@@ -281,8 +290,8 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
     const subSteps = Math.max(
       1,
       Math.min(
-        8,
-        Math.ceil(Math.max(horizDist / 0.12, Math.abs(totalDy) / 0.25))
+        5,
+        Math.ceil(Math.max(horizDist / 0.18, Math.abs(totalDy) / 0.28))
       )
     );
     const subDt = dt / subSteps;
@@ -399,15 +408,21 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
 
     camera.position.set(t.position[0], t.position[1], t.position[2]);
 
-    // Subtle sprint FOV kick based on user FOV setting
+    // Rifle scope ADS zoom OR subtle sprint FOV kick based on user FOV setting
     const perspectiveCam = camera as THREE.PerspectiveCamera;
     const baseFov = settingsRef.current.fov;
-    const targetFov = t.isSprinting ? Math.min(115, baseFov + 5) : baseFov;
+    const scopedFov = WEAPONS.rifle.scopeFov ?? Math.max(26, Math.round(baseFov * 0.45));
+    const targetFov = isScopedRef.current
+      ? scopedFov
+      : t.isSprinting
+      ? Math.min(115, baseFov + 5)
+      : baseFov;
+    const fovSpeed = isScopedRef.current ? 16 : 10;
     if (Math.abs(perspectiveCam.fov - targetFov) > 0.05) {
       perspectiveCam.fov = THREE.MathUtils.lerp(
         perspectiveCam.fov,
         targetFov,
-        1 - Math.exp(-10 * dt)
+        1 - Math.exp(-fovSpeed * dt)
       );
       perspectiveCam.updateProjectionMatrix();
     }
