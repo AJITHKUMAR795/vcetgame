@@ -264,11 +264,34 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
       })}
 
       {/* ===================== 5. CLEAN WHITE/BLUE EXTERIOR (NO RED PAINT, NO SEMI-CIRCLES) ===================== */}
-      {/* Crisp Architectural Floor Belt Bands */}
+      {/* Crisp Architectural Floor Belt Bands (Exterior perimeter strips only - keeps interior slabs & stairwells clear) */}
       {[3.69, 7.34, 11.7].map((by, bi) => (
-        <mesh key={`arts-belt-${bi}`} position={[0, by, 0]} material={MAT_FLOOR_GRANITE} userData={{ noCollide: true }}>
-          <boxGeometry args={[W + 0.3, 0.24, L + 0.3]} />
-        </mesh>
+        <group key={`arts-belt-${bi}`}>
+          <mesh position={[0, by, L / 2 + 0.09]} material={MAT_FLOOR_GRANITE} userData={{ noCollide: true }}>
+            <boxGeometry args={[W + 0.32, 0.24, 0.18]} />
+          </mesh>
+          <mesh position={[0, by, -L / 2 - 0.09]} material={MAT_FLOOR_GRANITE} userData={{ noCollide: true }}>
+            <boxGeometry args={[W + 0.32, 0.24, 0.18]} />
+          </mesh>
+          <mesh position={[-W / 2 - 0.09, by, 0]} material={MAT_FLOOR_GRANITE} userData={{ noCollide: true }}>
+            <boxGeometry args={[0.18, 0.24, L + 0.32]} />
+          </mesh>
+          <mesh position={[W / 2 + 0.09, by, 0]} material={MAT_FLOOR_GRANITE} userData={{ noCollide: true }}>
+            <boxGeometry args={[0.18, 0.24, L + 0.32]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Subtle Central Atrium Gallery LED Strips (clear of stairwell openings at x=12.0 & x=16.2) */}
+      {[3.55, 7.2, 11.55].map((ly, li) => (
+        <group key={`arts-atrium-led-${li}`}>
+          <mesh position={[-8, ly, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+            <boxGeometry args={[5.5, 0.05, 0.45]} />
+          </mesh>
+          <mesh position={[2, ly, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+            <boxGeometry args={[5.5, 0.05, 0.45]} />
+          </mesh>
+        </group>
       ))}
 
       {/* Standing-Seam Pitched Blue Roof & Solar Array */}
