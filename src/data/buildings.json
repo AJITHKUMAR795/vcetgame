@@ -757,11 +757,12 @@
       "latitude": 11.32355,
       "longitude": 77.6738
     },
-    "description": "Vellalar Educational Trust institution block located west of VCET with distinctive twin barrel roofs and athletics field. Fully movable in the Campus Layout Studio.",
+    "description": "Three-story institutional academic block modeled after the VCET Main Block with grand pillared glass-atrium portico entrances facing West and South, terracotta accent piers, standing-seam blue roof, and high-ceiling classrooms & computing centers.",
     "architecturalFeatures": [
-      "Twin barrel curved vaulted roof design",
-      "Translucent neighbor contextual volume",
-      "Expansive sports and open space surroundings"
+      "Three walkable interior stories with twin dog-leg grand staircases",
+      "Main-Block-style glass atrium & colonnaded portico entrances (West & South)",
+      "Standing-seam light-blue pitched roof with rooftop solar photovoltaic array",
+      "White structural facade with warm terracotta vertical piers"
     ],
     "departments": [
       "School of Arts & Science",

@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { Html } from '@react-three/drei';
 import { Building } from '@/types/campus';
 import { MainBlockArchitecture } from './MainBlockArchitecture';
+import { VetArtsArchitecture } from './VetArtsArchitecture';
+import { GirlsHostelArchitecture } from './GirlsHostelArchitecture';
 import {
   ClassroomSet,
   ComputerLabSet,
@@ -346,111 +348,17 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     );
   };
 
-  // 5. Girls Hostel (Quadrangle with enterable wings, stairs, inner courtyard & enterable mess)
-  const renderGirlsHostel = () => {
-    const H = 15;
-    const W = 54;
-    const L = 58;
-    const cw = 22;
-    const cl = 26;
-    const wingEW = (W - cw) / 2;
-    const wingNS = (L - cl) / 2;
-    const walkH = 7.0;
-    const upperSolidH = H - walkH;
-    const wallT = 0.45;
-
-    return (
-      <group>
-        {/* Ground Floor Slabs */}
-        <group position={[0, 0, -(L / 2 - wingNS / 2)]}>
-          <FloorSlab width={W - 0.2} length={wingNS - 0.2} y={0.08} thickness={0.16} material={MAT_FLOOR_TILE} />
-        </group>
-        <group position={[0, 0, L / 2 - wingNS / 2]}>
-          <FloorSlab width={W - 0.2} length={wingNS - 0.2} y={0.08} thickness={0.16} material={MAT_FLOOR_TILE} />
-        </group>
-        <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
-          <FloorSlab width={wingEW - 0.2} length={cl} y={0.08} thickness={0.16} material={MAT_FLOOR_TILE} />
-        </group>
-        <group position={[W / 2 - wingEW / 2, 0, 0]}>
-          <FloorSlab width={wingEW - 0.2} length={cl} y={0.08} thickness={0.16} material={MAT_FLOOR_TILE} />
-        </group>
-
-        {/* Outer & Courtyard Perimeter Walls (0..7m) with Doorways */}
-        <WallWithDoorway position={[0, 0, L / 2 - wallT / 2]} length={W} height={walkH} thickness={wallT} doorWidth={4.6} material={wallCreamMat} />
-        <WallWithDoorway position={[0, 0, -(L / 2 - wallT / 2)]} length={W} height={walkH} thickness={wallT} doorWidth={4.6} material={wallCreamMat} />
-        <WallWithDoorway position={[-(W / 2 - wallT / 2), 0, 0]} rotationY={Math.PI / 2} length={L - wallT * 2} height={walkH} thickness={wallT} doorWidth={4.4} material={wallCreamMat} />
-        <WallWithDoorway position={[W / 2 - wallT / 2, 0, 0]} rotationY={Math.PI / 2} length={L - wallT * 2} height={walkH} thickness={wallT} doorWidth={4.4} material={wallCreamMat} />
-
-        <WallWithDoorway position={[0, 0, cl / 2 + wallT / 2]} length={cw + wallT * 2} height={3.5} thickness={wallT} doorWidth={4.8} material={wallCreamMat} />
-        <WallWithDoorway position={[0, 0, -(cl / 2 + wallT / 2)]} length={cw + wallT * 2} height={3.5} thickness={wallT} doorWidth={4.8} material={wallCreamMat} />
-        <WallWithDoorway position={[-(cw / 2 + wallT / 2), 0, 0]} rotationY={Math.PI / 2} length={cl} height={3.5} thickness={wallT} doorWidth={4.8} material={wallCreamMat} />
-        <WallWithDoorway position={[cw / 2 + wallT / 2, 0, 0]} rotationY={Math.PI / 2} length={cl} height={3.5} thickness={wallT} doorWidth={4.8} material={wallCreamMat} />
-
-        {/* 1st Floor Slabs & Staircase */}
-        <group position={[0, 0, -(L / 2 - wingNS / 2)]}>
-          <FloorSlab width={W - 0.8} length={wingNS - 0.8} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
-        </group>
-        <group position={[0, 0, L / 2 - wingNS / 2]}>
-          <FloorSlab width={W - 0.8} length={wingNS - 0.8} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
-        </group>
-        <group position={[-(W / 2 - wingEW / 2), 0, 0]}>
-          <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} opening={{ x: 0, z: 0, w: 3.55, l: 7.2 }} />
-        </group>
-        <group position={[W / 2 - wingEW / 2, 0, 0]}>
-          <FloorSlab width={wingEW - 0.4} length={cl + 1.0} y={3.5} thickness={0.22} material={MAT_FLOOR_TILE} />
-        </group>
-        <WalkableStaircase position={[-(W / 2 - wingEW / 2), 0.16, 0]} width={3.1} totalRise={3.45} totalRun={6.2} stepCount={16} />
-
-        {/* Hostel Dorm Rooms */}
-        <HostelRoomSet position={[-12, 0.16, L / 2 - wingNS / 2]} />
-        <HostelRoomSet position={[12, 0.16, L / 2 - wingNS / 2]} />
-        <HostelRoomSet position={[0, 3.62, -(L / 2 - wingNS / 2)]} />
-
-        {/* Upper Shell (7m..15m) */}
-        <mesh position={[0, walkH + upperSolidH / 2, -(L / 2 - wingNS / 2)]} castShadow receiveShadow material={wallCreamMat}>
-          <boxGeometry args={[W, upperSolidH, wingNS]} />
-        </mesh>
-        <mesh position={[0, walkH + upperSolidH / 2, L / 2 - wingNS / 2]} castShadow receiveShadow material={wallCreamMat}>
-          <boxGeometry args={[W, upperSolidH, wingNS]} />
-        </mesh>
-        <mesh position={[-(W / 2 - wingEW / 2), walkH + upperSolidH / 2, 0]} castShadow receiveShadow material={wallCreamMat}>
-          <boxGeometry args={[wingEW, upperSolidH, cl]} />
-        </mesh>
-        <mesh position={[W / 2 - wingEW / 2, walkH + upperSolidH / 2, 0]} castShadow receiveShadow material={wallCreamMat}>
-          <boxGeometry args={[wingEW, upperSolidH, cl]} />
-        </mesh>
-
-        {/* Attached Eastern Dining Mess Block (Enterable!) */}
-        <group position={[W / 2 + 14, 0, 0]}>
-          <EnterableBuildingShell
-            width={22}
-            length={16}
-            height={6}
-            walkableHeight={6}
-            floorCount={1}
-            wallMaterial={wallWhiteMat}
-            floorMaterial={MAT_FLOOR_TILE}
-            doors={{ west: true, south: true }}
-            hasStaircase={false}
-          >
-            <DiningTableSet position={[-4, 0.16, -2.5]} />
-            <DiningTableSet position={[4, 0.16, -2.5]} />
-            <DiningTableSet position={[-4, 0.16, 2.5]} />
-            <DiningTableSet position={[4, 0.16, 2.5]} />
-          </EnterableBuildingShell>
-          <mesh position={[0, 6.3, 0]} castShadow material={slateRoofMaterial}>
-            <boxGeometry args={[22.4, 0.6, 16.4]} />
-          </mesh>
-        </group>
-
-        {/* Inner Courtyard Garden */}
-        <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-          <planeGeometry args={[cw, cl]} />
-          <meshStandardMaterial color="#15803d" roughness={0.8} />
-        </mesh>
-      </group>
-    );
-  };
+  // 5. Girls Hostel (3-floor quadrangle with architectural piers, porticos, stairs & connected Eastern Mess)
+  const renderGirlsHostel = () => (
+    <GirlsHostelArchitecture
+      wallCreamMat={wallCreamMat}
+      wallWhiteMat={wallWhiteMat}
+      wallTerracottaMat={wallTerracottaMat}
+      slateRoofMaterial={slateRoofMaterial}
+      windowMaterial={windowMaterial}
+      isNight={isNight}
+    />
+  );
 
   // 6. Indoor Games & Gym Complex (Enterable Indoor Sports Arena!)
   const renderIndoorGames = () => {
@@ -809,51 +717,17 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     );
   };
 
-  // 13. VET Institute of Arts and Science (Enterable 2-floor academic hall)
-  const renderVetArts = () => {
-    const W = building.dimensions.outerWidth || 75;
-    const L = building.dimensions.outerLength || 35;
-    const H = building.dimensions.height || 12;
-
-    return (
-      <group>
-        <EnterableBuildingShell
-          width={W}
-          length={L}
-          height={H}
-          walkableHeight={7.0}
-          floorCount={2}
-          floorHeight={3.5}
-          wallMaterial={slateRoofMaterial}
-          floorMaterial={MAT_FLOOR_GRANITE}
-          doors={{ south: true, north: true, east: true, west: true }}
-          doorWidth={6.0}
-          stairPos={[20, 0]}
-        >
-          <ClassroomSet position={[-20, 0.16, -6]} />
-          <ClassroomSet position={[0, 0.16, -6]} />
-          <ComputerLabSet position={[-16, 0.16, 7]} />
-          <ClassroomSet position={[-12, 3.62, 0]} />
-          <ComputerLabSet position={[4, 3.62, 0]} />
-        </EnterableBuildingShell>
-
-        {/* Barrel / Curved Roofs as shown in satellite & drone footage */}
-        {[-W * 0.25, W * 0.25].map((bx, i) => (
-          <mesh key={`vet-barrel-${i}`} position={[bx, H + 0.8, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[L * 0.26, L * 0.26, L, 16, 1, false, 0, Math.PI]} />
-            <meshStandardMaterial color="#94a3b8" transparent opacity={0.5} roughness={0.5} />
-          </mesh>
-        ))}
-        {/* Exterior Window Band above Ground Entrance */}
-        {[-L / 2 - 0.08, L / 2 + 0.08].map((zPos, zi) => (
-          <mesh key={`vet-win-${zi}`} position={[0, H * 0.55, zPos]}>
-            <boxGeometry args={[W - 2, 1.6, 0.16]} />
-            <primitive object={windowMaterial} attach="material" />
-          </mesh>
-        ))}
-      </group>
-    );
-  };
+  // 13. VET Institute of Arts and Science (3-floor Main-Block-inspired architecture & entrance porticos)
+  const renderVetArts = () => (
+    <VetArtsArchitecture
+      wallWhiteMat={wallWhiteMat}
+      wallTerracottaMat={wallTerracottaMat}
+      windowMaterial={windowMaterial}
+      blueRoofMaterial={blueRoofMaterial}
+      solarMaterial={solarMaterial}
+      isNight={isNight}
+    />
+  );
 
   // 14. Gate 2 Shaded Parking & Cars (Movable Parking Zone with Cars)
   const renderParkingCars = () => {

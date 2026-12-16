@@ -135,19 +135,32 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       addWallWithDoorway(obstacles, `${b.id}-ie`, cx, cz, cw / 2 + 0.3, 0, cl, t, 5.6, 3.6, rotY, true, 3.3);
 
       // Upper courtyard parapets + upper solid shell (keeps upper floors occluded from courtyard)
-      const walkH = isMain ? 10.5 : 7.0;
+      const walkH = 10.5;
       addRotatedWall(obstacles, `${b.id}-upper-s`, cx, cz, 0, L / 2 - wingNS / 2, W, wingNS, h, rotY, 'building', walkH);
       addRotatedWall(obstacles, `${b.id}-upper-n`, cx, cz, 0, -(L / 2 - wingNS / 2), W, wingNS, h, rotY, 'building', walkH);
       addRotatedWall(obstacles, `${b.id}-upper-w`, cx, cz, -(W / 2 - wingEW / 2), 0, wingEW, cl, h, rotY, 'building', walkH);
       addRotatedWall(obstacles, `${b.id}-upper-e`, cx, cz, W / 2 - wingEW / 2, 0, wingEW, cl, h, rotY, 'building', walkH);
 
-      // Floor 1 (and Floor 2 for Main Block) slabs so ground bots cannot see/shoot through ceilings
-      const floorHeights = isMain ? [3.5, 7.0] : [3.5];
+      // Floor 1 (3.5m) & Floor 2 (7.0m) slabs so ground bots cannot see/shoot through ceilings
+      const floorHeights = [3.5, 7.0];
       for (const fy of floorHeights) {
         addRotatedWall(obstacles, `${b.id}-f${fy}-s`, cx, cz, 0, L / 2 - wingNS / 2, W - 0.8, wingNS - 0.6, fy + 0.14, rotY, 'building', fy - 0.14);
         addRotatedWall(obstacles, `${b.id}-f${fy}-n`, cx, cz, 0, -(L / 2 - wingNS / 2), W - 0.8, wingNS - 0.6, fy + 0.14, rotY, 'building', fy - 0.14);
         addRotatedWall(obstacles, `${b.id}-f${fy}-w`, cx, cz, -(W / 2 - wingEW / 2), 0, wingEW - 0.4, cl + 1.0, fy + 0.14, rotY, 'building', fy - 0.14);
         addRotatedWall(obstacles, `${b.id}-f${fy}-e`, cx, cz, W / 2 - wingEW / 2, 0, wingEW - 0.4, cl + 1.0, fy + 0.14, rotY, 'building', fy - 0.14);
+      }
+
+      if (!isMain) {
+        // Girls Hostel wing corridor partition walls + Eastern Dining Mess
+        addWallWithDoorway(obstacles, `${b.id}-gp1`, cx, cz, -11, 21, 15, 0.4, 4.4, walkH, rotY, true, 2.9);
+        addWallWithDoorway(obstacles, `${b.id}-gp2`, cx, cz, 11, 21, 15, 0.4, 4.4, walkH, rotY, true, 2.9);
+        addWallWithDoorway(obstacles, `${b.id}-gp3`, cx, cz, -11, -21, 15, 0.4, 4.4, walkH, rotY, true, 2.9);
+        addWallWithDoorway(obstacles, `${b.id}-gp4`, cx, cz, 11, -21, 15, 0.4, 4.4, walkH, rotY, true, 2.9);
+        const mx = cx + W / 2 + 14;
+        addWallWithDoorway(obstacles, `${b.id}-mess-s`, mx, cz, 0, 8 - 0.3, 22, 0.75, 5.0, 6, rotY, false, 3.2);
+        addWallWithDoorway(obstacles, `${b.id}-mess-w`, mx, cz, -(11 - 0.3), 0, 16, 0.75, 5.0, 6, rotY, true, 3.2);
+        addRotatedWall(obstacles, `${b.id}-mess-n`, mx, cz, 0, -(8 - 0.3), 22, 0.75, 6, rotY, 'building', 0);
+        addRotatedWall(obstacles, `${b.id}-mess-e`, mx, cz, 11 - 0.3, 0, 0.75, 16, 6, rotY, 'building', 0);
       }
 
       if (isMain) {
@@ -188,13 +201,28 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       continue;
     }
 
+    if (b.id === 'vet-arts-science') {
+      const W = b.dimensions.outerWidth || 75;
+      const L = b.dimensions.outerLength || 35;
+      const t = 0.75;
+      addWallWithDoorway(obstacles, `${b.id}-s`, cx, cz, 0, L / 2 - 0.3, W, t, 5.6, h, rotY, false, 3.45);
+      addWallWithDoorway(obstacles, `${b.id}-n`, cx, cz, 0, -(L / 2 - 0.3), W, t, 5.2, h, rotY, false, 3.45);
+      addWallWithDoorway(obstacles, `${b.id}-w`, cx, cz, -(W / 2 - 0.3), 0, L, t, 5.6, h, rotY, true, 3.45);
+      addWallWithDoorway(obstacles, `${b.id}-e`, cx, cz, W / 2 - 0.3, 0, L, t, 5.0, h, rotY, true, 3.45);
+      // 3-floor interior slabs (Floor 1 @ 3.69m & Floor 2 @ 7.34m) + interior partitions
+      addRotatedWall(obstacles, `${b.id}-floor1`, cx, cz, 0, 0, W - 0.6, L - 0.6, 3.81, rotY, 'building', 3.57);
+      addRotatedWall(obstacles, `${b.id}-floor2`, cx, cz, 0, 0, W - 0.6, L - 0.6, 7.46, rotY, 'building', 7.22);
+      addWallWithDoorway(obstacles, `${b.id}-p-w`, cx, cz, -19, 0, L - 1.2, 0.4, 5.0, 11.4, rotY, true, 3.0);
+      addWallWithDoorway(obstacles, `${b.id}-p-e`, cx, cz, 21, 0, L - 1.2, 0.4, 5.0, 11.4, rotY, true, 3.0);
+      continue;
+    }
+
     const enterableIds = new Set([
       'vcet-it-park',
       'vcet-civil-mech-block',
       'vcet-mens-hostel',
       'vcet-indoor-games',
       'vcet-canteen',
-      'vet-arts-science',
       'vcet-student-lounge',
       'vcet-generator-room',
     ]);
