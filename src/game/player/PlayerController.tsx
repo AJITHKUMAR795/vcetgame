@@ -12,6 +12,39 @@ import { soundEngine } from '../audio/SoundEngine';
 import { WEAPONS } from '../weapons/weaponsConfig';
 
 const JUMP_PADS = ARENA_COVER_PROPS.filter((p) => p.type === 'jump-pad');
+const VAULT_CAPSULE_HEIGHT = 1.12;
+const VAULT_EYE_HEIGHT = 1.02;
+const _glassLocalPt = new THREE.Vector3();
+const _headProbeOrigin = new THREE.Vector3();
+const _upDir = new THREE.Vector3(0, 1, 0);
+
+interface GlassBoundsCache {
+  worldPos: THREE.Vector3;
+  invMatrix: THREE.Matrix4;
+  worldNormalZ: THREE.Vector3;
+  halfW: number;
+  halfH: number;
+}
+
+function getGlassBounds(mesh: THREE.Mesh): GlassBoundsCache {
+  const existing = mesh.userData?.glassBounds as GlassBoundsCache | undefined;
+  if (existing) return existing;
+  mesh.updateWorldMatrix(true, false);
+  const worldPos = new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld);
+  const invMatrix = mesh.matrixWorld.clone().invert();
+  const worldNormalZ = new THREE.Vector3(0, 0, 1)
+    .transformDirection(mesh.matrixWorld)
+    .normalize();
+  const cache: GlassBoundsCache = {
+    worldPos,
+    invMatrix,
+    worldNormalZ,
+    halfW: Number(mesh.userData?.halfW || 2.0),
+    halfH: Number(mesh.userData?.halfH || 0.65),
+  };
+  mesh.userData.glassBounds = cache;
+  return cache;
+}
 
 interface PlayerControllerProps {
   campusWorldRef: React.RefObject<THREE.Group | null>;
@@ -24,6 +57,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
   const {
     canvasElementRef,
     campusColliderRef,
+    breakableGlassMeshesRef,
     crosshairSpreadRef,
     setIsColliderReady,
     matchPhase,
@@ -51,6 +85,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
   const jumpBufferRef = useRef<number>(0);
   const lastJumpPadAtRef = useRef<number>(0);
   const stepDistAccumRef = useRef<number>(0);
+  const windowVaultBlendRef = useRef<number>(0);
   const lastNetSyncRef = useRef<number>(0);
   const lastDebugUiSyncRef = useRef<number>(0);
   const settingsRef = useRef(settings);
@@ -277,12 +312,102 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
       justJumped = true;
     }
 
-    // 4. Gravity
+    // 4. Broken-window vault detection & dynamic crouch-tuck capsule height
+    let wantsWindowVault = false;
+    const glassSet = breakableGlassMeshesRef.current;
+    if (glassSet.size > 0) {
+      const px = t.position[0];
+      const py = t.feetY;
+      const pz = t.position[2];
+
+      for (const gm of glassSet) {
+        if (gm.visible) continue; // Only shattered windows (hits >= 3) can be jumped through
+        const gb = getGlassBounds(gm);
+        const dx = px - gb.worldPos.x;
+        const dz = pz - gb.worldPos.z;
+        if (dx * dx + dz * dz > 20 || Math.abs(py + 0.9 - gb.worldPos.y) > 2.5) {
+          continue;
+        }
+
+        _glassLocalPt.set(px, gb.worldPos.y, pz).applyMatrix4(gb.invMatrix);
+        const sillY = gb.worldPos.y - gb.halfH;
+        const headerY = gb.worldPos.y + gb.halfH;
+        const spanHalfW = Math.max(0.25, gb.halfW - 0.32);
+
+        if (
+          Math.abs(_glassLocalPt.x) <= spanHalfW &&
+          Math.abs(_glassLocalPt.z) <= 1.6 &&
+          py >= sillY - 1.35 &&
+          py <= headerY - 0.35
+        ) {
+          const insideOpening = Math.abs(_glassLocalPt.z) < 0.72 && py >= sillY - 0.35;
+          const sideSign = _glassLocalPt.z >= 0 ? -1 : 1; // points toward the window plane
+          const intoWinNormalX = gb.worldNormalZ.x * sideSign;
+          const intoWinNormalZ = gb.worldNormalZ.z * sideSign;
+          const desiredDot =
+            desiredMove.current.x * intoWinNormalX + desiredMove.current.z * intoWinNormalZ;
+          const velDot =
+            velocityVec.current.x * intoWinNormalX + velocityVec.current.z * intoWinNormalZ;
+          const movingTowardWindow = desiredDot > 0.6 || velDot > 1.2;
+
+          if (insideOpening || ((!t.isGrounded || justJumped) && movingTowardWindow)) {
+            wantsWindowVault = true;
+            if ((justJumped || (!t.isGrounded && py < sillY + 0.14)) && movingTowardWindow) {
+              if (velocityVec.current.y > -2.5) {
+                velocityVec.current.y = Math.max(velocityVec.current.y, 8.8);
+              }
+              if (velDot < 5.2 && Math.abs(_glassLocalPt.z) < 1.35) {
+                const boost = 5.2 - Math.max(0, velDot);
+                velocityVec.current.x += intoWinNormalX * boost;
+                velocityVec.current.z += intoWinNormalZ * boost;
+              }
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // Stay crouched/tucked while directly under a low lintel until headroom is clear
+    if (!wantsWindowVault && windowVaultBlendRef.current > 0.02 && campusColliderRef.current) {
+      _headProbeOrigin.set(t.position[0], t.feetY + 0.5, t.position[2]);
+      const headClearHit = campusColliderRef.current.raycast(
+        _headProbeOrigin,
+        _upDir,
+        0.05,
+        PLAYER_PHYSICS.playerHeight - 0.42
+      );
+      if (headClearHit) {
+        wantsWindowVault = true;
+      }
+    }
+
+    if (justJumped && wantsWindowVault && windowVaultBlendRef.current < 0.85) {
+      windowVaultBlendRef.current = 0.85;
+    }
+    const vaultLerpRate = wantsWindowVault ? 28 : 12;
+    windowVaultBlendRef.current = THREE.MathUtils.lerp(
+      windowVaultBlendRef.current,
+      wantsWindowVault ? 1 : 0,
+      1 - Math.exp(-vaultLerpRate * dt)
+    );
+    const effectiveHeight = THREE.MathUtils.lerp(
+      PLAYER_PHYSICS.playerHeight,
+      VAULT_CAPSULE_HEIGHT,
+      windowVaultBlendRef.current
+    );
+    const effectiveEyeHeight = THREE.MathUtils.lerp(
+      PLAYER_PHYSICS.eyeHeight,
+      VAULT_EYE_HEIGHT,
+      windowVaultBlendRef.current
+    );
+
+    // 5. Gravity
     velocityVec.current.y -= PLAYER_PHYSICS.gravity * dt;
 
-    // 5. Sub-stepped capsule integration (<= 0.12m/step prevents sprinting through thin walls)
+    // 6. Sub-stepped capsule integration
     const radius = PLAYER_PHYSICS.playerRadius;
-    const height = PLAYER_PHYSICS.playerHeight;
+    const height = effectiveHeight;
     const totalDx = velocityVec.current.x * dt;
     const totalDy = velocityVec.current.y * dt;
     const totalDz = velocityVec.current.z * dt;
@@ -340,6 +465,48 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
 
       curX = capsuleSegment.current.start.x;
       curZ = capsuleSegment.current.start.z;
+
+      // Enforce physical barrier for intact (unbroken) window glass panes
+      if (glassSet.size > 0) {
+        for (const gm of glassSet) {
+          if (!gm.visible) continue;
+          const gb = getGlassBounds(gm);
+          const dx = curX - gb.worldPos.x;
+          const dz = curZ - gb.worldPos.z;
+          if (dx * dx + dz * dz > 20) continue;
+
+          const sillY = gb.worldPos.y - gb.halfH;
+          const headerY = gb.worldPos.y + gb.halfH;
+          if (resolvedFeetY >= headerY - 0.05 || resolvedFeetY + height <= sillY + 0.05) {
+            continue;
+          }
+
+          _glassLocalPt
+            .set(curX, resolvedFeetY + height * 0.5, curZ)
+            .applyMatrix4(gb.invMatrix);
+          if (Math.abs(_glassLocalPt.x) > gb.halfW + radius * 0.35) continue;
+
+          const minZClear = radius + 0.18;
+          if (Math.abs(_glassLocalPt.z) < minZClear) {
+            const signZ = _glassLocalPt.z >= 0 ? 1 : -1;
+            const push = minZClear - Math.abs(_glassLocalPt.z);
+            const nx = gb.worldNormalZ.x * signZ;
+            const nz = gb.worldNormalZ.z * signZ;
+            curX += nx * push;
+            curZ += nz * push;
+            capsuleSegment.current.start.x = curX;
+            capsuleSegment.current.end.x = curX;
+            capsuleSegment.current.start.z = curZ;
+            capsuleSegment.current.end.z = curZ;
+
+            const vn = velocityVec.current.x * nx + velocityVec.current.z * nz;
+            if (vn < 0) {
+              velocityVec.current.x -= vn * nx;
+              velocityVec.current.z -= vn * nz;
+            }
+          }
+        }
+      }
     }
 
     // Apply realistic fall damage if dropping from upper building floors
@@ -399,7 +566,7 @@ export const PlayerController: React.FC<PlayerControllerProps> = ({
 
     t.position[0] = clamped.x;
     t.feetY = resolvedFeetY;
-    t.position[1] = resolvedFeetY + PLAYER_PHYSICS.eyeHeight;
+    t.position[1] = resolvedFeetY + effectiveEyeHeight;
     t.position[2] = clamped.z;
     t.velocity[0] = velocityVec.current.x;
     t.velocity[1] = velocityVec.current.y;

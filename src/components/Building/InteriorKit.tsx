@@ -239,7 +239,11 @@ const BreakableWindowPane: React.FC<BreakableWindowPaneProps> = ({
           : hits === 1
           ? MAT_COMBAT_GLASS_CRACK_1
           : MAT_COMBAT_GLASS;
-      mesh.userData = { noCollide: true, windowId };
+      mesh.userData.noCollide = true;
+      mesh.userData.windowId = windowId;
+      mesh.userData.halfW = size[0] * 0.5;
+      mesh.userData.halfH = size[1] * 0.5;
+      mesh.userData.halfT = size[2] * 0.5;
     };
 
     applyVisualState();
