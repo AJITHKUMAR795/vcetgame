@@ -90,6 +90,126 @@ function addWallWithDoorway(
   }
 }
 
+function addWindowedWall(
+  obstacles,
+  idPrefix,
+  cx,
+  cz,
+  lx,
+  lz,
+  totalLen,
+  thickness,
+  doorWidth,
+  floors,
+  floorHeight,
+  walkHeight,
+  totalHeight,
+  rotY,
+  alongZ,
+  doorHeight = 3.35,
+  windowCenters = null,
+  bayWidth = 4.2
+) {
+  const halfL = totalLen / 2;
+  const clampedDoorW = doorWidth > 0 ? Math.min(doorWidth, totalLen - 1.2) : 0;
+  const doorRanges = clampedDoorW > 0.4 ? [{ min: -clampedDoorW / 2, max: clampedDoorW / 2 }] : [];
+
+  let bays = [];
+  if (Array.isArray(windowCenters) && windowCenters.length > 0) {
+    bays = windowCenters
+      .map((wcx) => ({ min: wcx - bayWidth / 2, max: wcx + bayWidth / 2 }))
+      .filter((b) => b.min >= -halfL + 0.9 && b.max <= halfL - 0.9);
+  } else {
+    const usable = totalLen - 3.6;
+    const pitch = bayWidth + 2.2;
+    const count = Math.max(0, Math.floor(usable / pitch));
+    if (count > 0) {
+      const spanStart = -((count - 1) * pitch) / 2;
+      for (let i = 0; i < count; i++) {
+        const wcx = spanStart + i * pitch;
+        bays.push({ min: wcx - bayWidth / 2, max: wcx + bayWidth / 2 });
+      }
+    }
+  }
+
+  for (let f = 0; f < floors; f++) {
+    const yBase = f * floorHeight;
+    const fH = f === floors - 1 ? Math.max(2.6, walkHeight - yBase) : floorHeight;
+    const floorDoors = f === 0 ? doorRanges : [];
+    const floorWindows = bays.filter(
+      (w) => !floorDoors.some((d) => w.min < d.max + 0.6 && w.max > d.min - 0.6)
+    );
+
+    const ops = [
+      ...floorDoors.map((d) => ({ kind: 'door', ...d })),
+      ...floorWindows.map((w) => ({ kind: 'window', ...w })),
+    ].sort((a, b) => a.min - b.min);
+
+    let cursor = -halfL;
+    let pIdx = 0;
+    const pushSeg = (subId, sMin, sMax, y0, y1) => {
+      const span = sMax - sMin;
+      if (span <= 0.05 || y1 - y0 <= 0.05) return;
+      const mid = (sMin + sMax) / 2;
+      addRotatedWall(
+        obstacles,
+        `${idPrefix}-f${f}-${subId}`,
+        cx,
+        cz,
+        alongZ ? lx : lx + mid,
+        alongZ ? lz + mid : lz,
+        alongZ ? thickness : span,
+        alongZ ? span : thickness,
+        y1,
+        rotY,
+        'building',
+        y0
+      );
+    };
+
+    for (const op of ops) {
+      if (op.min - cursor > 0.05) {
+        pushSeg(`p${pIdx++}`, cursor, op.min, yBase, yBase + fH);
+      }
+      cursor = Math.max(cursor, op.max);
+    }
+    if (halfL - cursor > 0.05) {
+      pushSeg(`p${pIdx++}`, cursor, halfL, yBase, yBase + fH);
+    }
+
+    for (let di = 0; di < floorDoors.length; di++) {
+      const d = floorDoors[di];
+      const dH = Math.min(doorHeight, fH - 0.15);
+      pushSeg(`dl${di}`, d.min, d.max, yBase + dH, yBase + fH);
+    }
+
+    const sillH = 1.05;
+    const winH = Math.min(1.38, Math.max(0.8, fH - sillH - 0.35));
+    for (let wi = 0; wi < floorWindows.length; wi++) {
+      const w = floorWindows[wi];
+      pushSeg(`ws${wi}`, w.min, w.max, yBase, yBase + sillH);
+      pushSeg(`wh${wi}`, w.min, w.max, yBase + sillH + winH, yBase + fH);
+    }
+  }
+
+  if (totalHeight > walkHeight + 0.2) {
+    addRotatedWall(
+      obstacles,
+      `${idPrefix}-top`,
+      cx,
+      cz,
+      lx,
+      lz,
+      alongZ ? thickness : totalLen,
+      alongZ ? totalLen : thickness,
+      totalHeight,
+      rotY,
+      'building',
+      walkHeight
+    );
+  }
+}
+
 /**
  * Build doorway-aware oriented bounding boxes (OBBs) from campus buildings.json + cover props
  * so bots and energy bolts respect building interiors, courtyards, and open doorways.
@@ -122,11 +242,15 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       const wingNS = (L - cl) / 2;
       const t = 0.8;
 
-      // Outer walls with doorway openings + upper lintels
-      addWallWithDoorway(obstacles, `${b.id}-os`, cx, cz, 0, L / 2 - 0.3, W, t, 5.4, h, rotY, false, 3.4);
-      addWallWithDoorway(obstacles, `${b.id}-on`, cx, cz, 0, -(L / 2 - 0.3), W, t, 4.8, h, rotY, false, 3.4);
-      addWallWithDoorway(obstacles, `${b.id}-ow`, cx, cz, -(W / 2 - 0.3), 0, L, t, 4.6, h, rotY, true, 3.4);
-      addWallWithDoorway(obstacles, `${b.id}-oe`, cx, cz, W / 2 - 0.3, 0, L, t, 5.4, h, rotY, true, 3.4);
+      // Outer walls with doorway openings + real shoot-through window bays across 3 walkable floors
+      const walkH = 10.5;
+      const winCentersNS = isMain ? [-30, -22, -14, 14, 22, 30] : [-20, -14, -6, 6, 14, 20];
+      const winCentersEW = isMain ? [-28, -20, -12, 12, 20, 28] : [-21, -14, -7, 7, 14, 21];
+      const bayW = isMain ? 4.4 : 3.8;
+      addWindowedWall(obstacles, `${b.id}-os`, cx, cz, 0, L / 2 - 0.3, W, t, isMain ? 5.4 : 5.0, 3, 3.5, walkH, h, rotY, false, 3.4, winCentersNS, bayW);
+      addWindowedWall(obstacles, `${b.id}-on`, cx, cz, 0, -(L / 2 - 0.3), W, t, 4.8, 3, 3.5, walkH, h, rotY, false, 3.4, isMain ? [-28, -20, -8, 8, 20, 28] : winCentersNS, bayW);
+      addWindowedWall(obstacles, `${b.id}-ow`, cx, cz, -(W / 2 - 0.3), 0, L, t, isMain ? 4.6 : 4.8, 3, 3.5, walkH, h, rotY, true, 3.4, winCentersEW, bayW);
+      addWindowedWall(obstacles, `${b.id}-oe`, cx, cz, W / 2 - 0.3, 0, L, t, isMain ? 5.4 : 4.8, 3, 3.5, walkH, h, rotY, true, 3.4, winCentersEW, bayW);
 
       // Inner courtyard walls with wide courtyard archways
       addWallWithDoorway(obstacles, `${b.id}-is`, cx, cz, 0, cl / 2 + 0.3, cw, t, 5.6, 3.6, rotY, false, 3.3);
@@ -135,7 +259,6 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       addWallWithDoorway(obstacles, `${b.id}-ie`, cx, cz, cw / 2 + 0.3, 0, cl, t, 5.6, 3.6, rotY, true, 3.3);
 
       // Upper courtyard parapets + upper solid shell (keeps upper floors occluded from courtyard)
-      const walkH = 10.5;
       addRotatedWall(obstacles, `${b.id}-upper-s`, cx, cz, 0, L / 2 - wingNS / 2, W, wingNS, h, rotY, 'building', walkH);
       addRotatedWall(obstacles, `${b.id}-upper-n`, cx, cz, 0, -(L / 2 - wingNS / 2), W, wingNS, h, rotY, 'building', walkH);
       addRotatedWall(obstacles, `${b.id}-upper-w`, cx, cz, -(W / 2 - wingEW / 2), 0, wingEW, cl, h, rotY, 'building', walkH);
@@ -205,10 +328,11 @@ export function buildCampusObstacles(buildings = [], coverProps = []) {
       const W = b.dimensions.outerWidth || 75;
       const L = b.dimensions.outerLength || 35;
       const t = 0.75;
-      addWallWithDoorway(obstacles, `${b.id}-s`, cx, cz, 0, L / 2 - 0.3, W, t, 5.6, h, rotY, false, 3.45);
-      addWallWithDoorway(obstacles, `${b.id}-n`, cx, cz, 0, -(L / 2 - 0.3), W, t, 5.2, h, rotY, false, 3.45);
-      addWallWithDoorway(obstacles, `${b.id}-w`, cx, cz, -(W / 2 - 0.3), 0, L, t, 5.6, h, rotY, true, 3.45);
-      addWallWithDoorway(obstacles, `${b.id}-e`, cx, cz, W / 2 - 0.3, 0, L, t, 5.0, h, rotY, true, 3.45);
+      const walkH = 11.6;
+      addWindowedWall(obstacles, `${b.id}-s`, cx, cz, 0, L / 2 - 0.3, W, t, 5.6, 3, 3.65, walkH, h, rotY, false, 3.45, [-30, -24, -12, 12, 26, 32], 4.2);
+      addWindowedWall(obstacles, `${b.id}-n`, cx, cz, 0, -(L / 2 - 0.3), W, t, 5.2, 3, 3.65, walkH, h, rotY, false, 3.45, [-30, -24, -12, -6, 6, 12, 26, 32], 4.2);
+      addWindowedWall(obstacles, `${b.id}-w`, cx, cz, -(W / 2 - 0.3), 0, L, t, 5.6, 3, 3.65, walkH, h, rotY, true, 3.45, [-11, 11], 4.2);
+      addWindowedWall(obstacles, `${b.id}-e`, cx, cz, W / 2 - 0.3, 0, L, t, 5.0, 3, 3.65, walkH, h, rotY, true, 3.45, [-11, 11], 4.2);
       // 3-floor interior slabs (Floor 1 @ 3.69m & Floor 2 @ 7.34m) + interior partitions
       addRotatedWall(obstacles, `${b.id}-floor1`, cx, cz, 0, 0, W - 0.6, L - 0.6, 3.81, rotY, 'building', 3.57);
       addRotatedWall(obstacles, `${b.id}-floor2`, cx, cz, 0, 0, W - 0.6, L - 0.6, 7.46, rotY, 'building', 7.22);

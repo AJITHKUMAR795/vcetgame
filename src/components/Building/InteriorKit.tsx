@@ -68,6 +68,21 @@ export const MAT_CHALKBOARD = new THREE.MeshStandardMaterial({
   color: '#064e3b',
   roughness: 0.75,
 });
+export const MAT_COMBAT_GLASS = new THREE.MeshStandardMaterial({
+  color: '#38bdf8',
+  emissive: '#0284c7',
+  emissiveIntensity: 0.18,
+  roughness: 0.12,
+  metalness: 0.6,
+  transparent: true,
+  opacity: 0.22,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+export const MAT_SAFETY_YELLOW = new THREE.MeshStandardMaterial({
+  color: '#eab308',
+  roughness: 0.45,
+});
 
 interface WallWithDoorwayProps {
   position: [number, number, number];
@@ -165,6 +180,217 @@ export const WallWithDoorway: React.FC<WallWithDoorwayProps> = ({
             <boxGeometry args={[op.max - op.min, lintelH, thickness]} />
           </mesh>
         ))}
+    </group>
+  );
+};
+
+interface WindowedWallProps {
+  position: [number, number, number];
+  rotationY?: number;
+  length: number;
+  floors: number;
+  floorHeight: number;
+  totalHeight?: number;
+  thickness?: number;
+  material: THREE.Material;
+  doorOffsets?: number[];
+  doorWidth?: number;
+  doorHeight?: number;
+  windowCenters?: number[];
+  bayWidth?: number;
+  sillHeight?: number;
+  windowHeight?: number;
+  openGroundWindows?: boolean;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}
+
+/**
+ * Multi-story wall with cut-out tactical combat windows (chest-high 1.05m cover sill,
+ * open/shoot-through 1.35m translucent glass bay, and solid piers/headers) plus ground doorways.
+ */
+export const WindowedWall: React.FC<WindowedWallProps> = ({
+  position,
+  rotationY = 0,
+  length,
+  floors,
+  floorHeight,
+  totalHeight,
+  thickness = 0.45,
+  material,
+  doorOffsets,
+  doorWidth = 5.0,
+  doorHeight = 3.3,
+  windowCenters,
+  bayWidth = 4.2,
+  sillHeight = 1.05,
+  windowHeight = 1.38,
+  openGroundWindows = true,
+  castShadow = true,
+  receiveShadow = true,
+}) => {
+  const halfL = length / 2;
+  const clampedDoorW = doorWidth > 0 ? Math.min(doorWidth, length - 1.2) : 0;
+  const doorRanges =
+    clampedDoorW > 0.4
+      ? (doorOffsets && doorOffsets.length > 0 ? doorOffsets : [0])
+          .map((off) => ({
+            min: Math.max(-halfL, off - clampedDoorW / 2),
+            max: Math.min(halfL, off + clampedDoorW / 2),
+          }))
+          .filter((r) => r.max - r.min > 0.4)
+      : [];
+
+  // Derive symmetric window centers if caller didn't provide custom alignment
+  let bays: { min: number; max: number }[] = [];
+  if (windowCenters && windowCenters.length > 0) {
+    bays = windowCenters
+      .map((cx) => ({ min: cx - bayWidth / 2, max: cx + bayWidth / 2 }))
+      .filter((b) => b.min >= -halfL + 0.9 && b.max <= halfL - 0.9);
+  } else {
+    const usable = length - 3.6;
+    const pitch = bayWidth + 2.2;
+    const count = Math.max(0, Math.floor(usable / pitch));
+    if (count > 0) {
+      const spanStart = -((count - 1) * pitch) / 2;
+      for (let i = 0; i < count; i++) {
+        const cx = spanStart + i * pitch;
+        bays.push({ min: cx - bayWidth / 2, max: cx + bayWidth / 2 });
+      }
+    }
+  }
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {Array.from({ length: floors }).map((_, f) => {
+        const yBase = f * floorHeight;
+        const fH =
+          f === floors - 1 && totalHeight !== undefined
+            ? Math.max(2.6, totalHeight - yBase)
+            : floorHeight;
+
+        const floorDoors = f === 0 ? doorRanges : [];
+        const floorWindows =
+          f === 0 && !openGroundWindows
+            ? []
+            : bays.filter(
+                (w) =>
+                  !floorDoors.some(
+                    (d) => w.min < d.max + 0.6 && w.max > d.min - 0.6
+                  )
+              );
+
+        type SpanOp =
+          | { kind: 'door'; min: number; max: number }
+          | { kind: 'window'; min: number; max: number };
+
+        const ops: SpanOp[] = [
+          ...floorDoors.map((d) => ({ kind: 'door' as const, ...d })),
+          ...floorWindows.map((w) => ({ kind: 'window' as const, ...w })),
+        ].sort((a, b) => a.min - b.min);
+
+        const piers: { center: number; width: number }[] = [];
+        let cursor = -halfL;
+        for (const op of ops) {
+          if (op.min - cursor > 0.05) {
+            piers.push({ center: (cursor + op.min) / 2, width: op.min - cursor });
+          }
+          cursor = Math.max(cursor, op.max);
+        }
+        if (halfL - cursor > 0.05) {
+          piers.push({ center: (cursor + halfL) / 2, width: halfL - cursor });
+        }
+
+        const winH = Math.min(windowHeight, Math.max(0.8, fH - sillHeight - 0.35));
+        const headH = Math.max(0, fH - (sillHeight + winH));
+        const dH = Math.min(doorHeight, fH - 0.15);
+        const dLintH = Math.max(0, fH - dH);
+
+        return (
+          <group key={`winwall-floor-${f}`}>
+            {/* Solid Vertical Structural Piers between doors & window bays */}
+            {piers.map((pier, pi) => (
+              <mesh
+                key={`pier-${pi}`}
+                position={[pier.center, yBase + fH / 2, 0]}
+                material={material}
+                castShadow={castShadow}
+                receiveShadow={receiveShadow}
+              >
+                <boxGeometry args={[pier.width, fH, thickness]} />
+              </mesh>
+            ))}
+
+            {/* Doorway Lintels (Ground Floor) */}
+            {dLintH > 0.05 &&
+              floorDoors.map((d, di) => (
+                <mesh
+                  key={`dlint-${di}`}
+                  position={[(d.min + d.max) / 2, yBase + dH + dLintH / 2, 0]}
+                  material={material}
+                  castShadow={castShadow}
+                  receiveShadow={receiveShadow}
+                >
+                  <boxGeometry args={[d.max - d.min, dLintH, thickness]} />
+                </mesh>
+              ))}
+
+            {/* Window Bays: Solid Waist-High Cover Sill + Shoot-Through Tinted Glass + Header */}
+            {floorWindows.map((w, wi) => {
+              const cx = (w.min + w.max) / 2;
+              const ww = w.max - w.min;
+              return (
+                <group key={`wbay-${wi}`} position={[cx, yBase, 0]}>
+                  {/* Solid Chest-High Wall Sill */}
+                  <mesh
+                    position={[0, sillHeight / 2, 0]}
+                    material={material}
+                    castShadow={castShadow}
+                    receiveShadow={receiveShadow}
+                  >
+                    <boxGeometry args={[ww, sillHeight, thickness]} />
+                  </mesh>
+                  {/* Trim Sill Cap */}
+                  <mesh
+                    position={[0, sillHeight + 0.03, 0]}
+                    material={MAT_METAL_DARK}
+                    userData={{ noCollide: true }}
+                  >
+                    <boxGeometry args={[ww, 0.06, thickness + 0.06]} />
+                  </mesh>
+                  {/* Solid Upper Header / Spandrel */}
+                  {headH > 0.05 && (
+                    <mesh
+                      position={[0, sillHeight + winH + headH / 2, 0]}
+                      material={material}
+                      castShadow={castShadow}
+                      receiveShadow={receiveShadow}
+                    >
+                      <boxGeometry args={[ww, headH, thickness]} />
+                    </mesh>
+                  )}
+                  {/* Translucent Combat Window Glass (Shots & Sightlines Pass Through!) */}
+                  <mesh
+                    position={[0, sillHeight + winH / 2, 0]}
+                    material={MAT_COMBAT_GLASS}
+                    userData={{ noCollide: true }}
+                  >
+                    <boxGeometry args={[ww - 0.06, winH - 0.06, 0.06]} />
+                  </mesh>
+                  {/* Center Vertical Slender Mullion (Visual Frame Only) */}
+                  <mesh
+                    position={[0, sillHeight + winH / 2, 0]}
+                    material={MAT_METAL_DARK}
+                    userData={{ noCollide: true }}
+                  >
+                    <boxGeometry args={[0.07, winH, 0.1]} />
+                  </mesh>
+                </group>
+              );
+            })}
+          </group>
+        );
+      })}
     </group>
   );
 };
@@ -564,6 +790,131 @@ export const LoungeFurnitureSet: React.FC<{
   </group>
 );
 
+export const ConferenceTableSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[0, 0.42, 0]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+      <boxGeometry args={[4.8, 0.84, 1.8]} />
+    </mesh>
+    {[-1.5, 0, 1.5].map((cx, i) => (
+      <React.Fragment key={`conf-ch-${i}`}>
+        <mesh position={[cx, 0.28, -1.25]} material={MAT_METAL_DARK} castShadow>
+          <boxGeometry args={[0.6, 0.56, 0.55]} />
+        </mesh>
+        <mesh position={[cx, 0.28, 1.25]} material={MAT_METAL_DARK} castShadow>
+          <boxGeometry args={[0.6, 0.56, 0.55]} />
+        </mesh>
+      </React.Fragment>
+    ))}
+    <mesh position={[0, 3.25, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+      <boxGeometry args={[3.8, 0.06, 1.0]} />
+    </mesh>
+  </group>
+);
+
+export const WorkshopMachinerySet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    {/* Heavy Lathe / Engineering Workbench */}
+    <mesh position={[0, 0.55, -1.4]} material={MAT_METAL_STEEL} castShadow receiveShadow>
+      <boxGeometry args={[4.4, 1.1, 1.2]} />
+    </mesh>
+    <mesh position={[-1.4, 1.45, -1.4]} material={MAT_METAL_DARK} castShadow>
+      <boxGeometry args={[1.1, 0.7, 0.85]} />
+    </mesh>
+    <mesh position={[1.2, 1.38, -1.4]} material={MAT_SAFETY_YELLOW} castShadow>
+      <boxGeometry args={[1.2, 0.55, 0.7]} />
+    </mesh>
+    {/* Drafting / Assembly Table */}
+    <mesh position={[0, 0.45, 1.4]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+      <boxGeometry args={[3.6, 0.9, 1.1]} />
+    </mesh>
+    <mesh position={[0, 3.3, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+      <boxGeometry args={[3.6, 0.06, 1.1]} />
+    </mesh>
+  </group>
+);
+
+export const GymEquipmentSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    {/* Twin Treadmills */}
+    {[-1.2, 1.2].map((tx, i) => (
+      <group key={`tread-${i}`} position={[tx, 0, -1.2]}>
+        <mesh position={[0, 0.14, 0]} material={MAT_METAL_DARK} castShadow>
+          <boxGeometry args={[0.9, 0.28, 2.0]} />
+        </mesh>
+        <mesh position={[0, 0.8, -0.85]} material={MAT_METAL_STEEL} castShadow>
+          <boxGeometry args={[0.9, 1.1, 0.2]} />
+        </mesh>
+      </group>
+    ))}
+    {/* Weight Bench & Dumbbell Rack */}
+    <mesh position={[0, 0.25, 1.3]} material={MAT_SOFA_FABRIC} castShadow>
+      <boxGeometry args={[1.6, 0.5, 0.65]} />
+    </mesh>
+    <mesh position={[2.2, 0.48, 1.3]} material={MAT_METAL_DARK} castShadow>
+      <boxGeometry args={[1.8, 0.96, 0.6]} />
+    </mesh>
+  </group>
+);
+
+export const CafeteriaCounterSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+  width?: number;
+}> = ({ position, rotationY = 0, width = 16 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[0, 0.55, 0]} material={MAT_METAL_STEEL} castShadow receiveShadow>
+      <boxGeometry args={[width, 1.1, 1.2]} />
+    </mesh>
+    <mesh position={[0, 1.14, 0]} material={MAT_FLOOR_GRANITE}>
+      <boxGeometry args={[width + 0.15, 0.08, 1.3]} />
+    </mesh>
+    {/* Illuminated Menu Board on Wall Behind Counter */}
+    <mesh position={[0, 2.5, -1.6]} material={MAT_SCREEN_GLOW} userData={{ noCollide: true }}>
+      <boxGeometry args={[width * 0.55, 0.9, 0.08]} />
+    </mesh>
+  </group>
+);
+
+export const LockerBankSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[0, 0.95, 0]} material={MAT_METAL_STEEL} castShadow receiveShadow>
+      <boxGeometry args={[3.8, 1.9, 0.55]} />
+    </mesh>
+    <mesh position={[0, 1.45, 0.29]} material={MAT_METAL_DARK} userData={{ noCollide: true }}>
+      <boxGeometry args={[3.6, 0.06, 0.04]} />
+    </mesh>
+  </group>
+);
+
+export const PowerSubstationSet: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+}> = ({ position, rotationY = 0 }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[0, 1.1, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
+      <boxGeometry args={[3.4, 2.2, 1.1]} />
+    </mesh>
+    <mesh position={[-0.7, 1.5, 0.57]} material={MAT_SCREEN_GLOW} userData={{ noCollide: true }}>
+      <boxGeometry args={[0.8, 0.5, 0.05]} />
+    </mesh>
+    <mesh position={[0.7, 1.5, 0.57]} material={MAT_SAFETY_YELLOW} userData={{ noCollide: true }}>
+      <boxGeometry args={[0.6, 0.4, 0.05]} />
+    </mesh>
+  </group>
+);
+
 interface EnterableShellProps {
   width: number;
   length: number;
@@ -578,6 +929,7 @@ interface EnterableShellProps {
   doors?: { north?: boolean; south?: boolean; east?: boolean; west?: boolean };
   southDoorOffsets?: number[];
   doorWidth?: number;
+  windowedWalls?: boolean;
   hasStaircase?: boolean;
   stairPos?: [number, number];
   stairRotY?: number;
@@ -586,7 +938,7 @@ interface EnterableShellProps {
 
 /**
  * Reusable enterable building shell preserving exact exterior bounds & materials
- * while making ground + upper floors hollow, doorway-accessible, and stair-connected.
+ * while making ground + upper floors hollow, doorway/window-accessible, and stair-connected.
  */
 export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
   width,
@@ -602,6 +954,7 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
   doors = { south: true, north: true },
   southDoorOffsets,
   doorWidth = 4.6,
+  windowedWalls = true,
   hasStaircase = true,
   stairPos,
   stairRotY = 0,
@@ -622,53 +975,105 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
       ? upperWallMaterial
       : wallMaterial;
 
+  const shellMat = getMatForHeight(activeWalkH / 2);
+
   return (
     <group>
       {/* Ground Floor Interior Slab */}
       <FloorSlab width={width - 0.2} length={length - 0.2} y={0.08} thickness={0.16} material={floorMaterial} />
 
-      {/* Outer Perimeter Walls of Walkable Interior Zone */}
-      <WallWithDoorway
-        position={[0, 0, length / 2 - wallThickness / 2]}
-        length={width}
-        height={activeWalkH}
-        thickness={wallThickness}
-        doorWidth={doors.south ? doorWidth : 0}
-        doorHeight={3.2}
-        doorOffsets={doors.south ? southDoorOffsets : undefined}
-        material={getMatForHeight(activeWalkH / 2)}
-      />
-      <WallWithDoorway
-        position={[0, 0, -(length / 2 - wallThickness / 2)]}
-        length={width}
-        height={activeWalkH}
-        thickness={wallThickness}
-        doorWidth={doors.north ? doorWidth : 0}
-        doorHeight={3.2}
-        material={getMatForHeight(activeWalkH / 2)}
-      />
-      <WallWithDoorway
-        position={[width / 2 - wallThickness / 2, 0, 0]}
-        rotationY={Math.PI / 2}
-        length={length - wallThickness * 2}
-        height={activeWalkH}
-        thickness={wallThickness}
-        doorWidth={doors.east ? doorWidth : 0}
-        doorHeight={3.2}
-        material={getMatForHeight(activeWalkH / 2)}
-      />
-      <WallWithDoorway
-        position={[-(width / 2 - wallThickness / 2), 0, 0]}
-        rotationY={Math.PI / 2}
-        length={length - wallThickness * 2}
-        height={activeWalkH}
-        thickness={wallThickness}
-        doorWidth={doors.west ? doorWidth : 0}
-        doorHeight={3.2}
-        material={getMatForHeight(activeWalkH / 2)}
-      />
+      {/* Outer Perimeter Walls (Shoot-Through Windows + Ground Doorways) */}
+      {windowedWalls ? (
+        <>
+          <WindowedWall
+            position={[0, 0, length / 2 - wallThickness / 2]}
+            length={width}
+            floors={floorCount}
+            floorHeight={floorHeight}
+            totalHeight={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.south ? doorWidth : 0}
+            doorOffsets={doors.south ? southDoorOffsets : undefined}
+            material={shellMat}
+          />
+          <WindowedWall
+            position={[0, 0, -(length / 2 - wallThickness / 2)]}
+            length={width}
+            floors={floorCount}
+            floorHeight={floorHeight}
+            totalHeight={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.north ? doorWidth : 0}
+            material={shellMat}
+          />
+          <WindowedWall
+            position={[width / 2 - wallThickness / 2, 0, 0]}
+            rotationY={Math.PI / 2}
+            length={length - wallThickness * 2}
+            floors={floorCount}
+            floorHeight={floorHeight}
+            totalHeight={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.east ? doorWidth : 0}
+            material={shellMat}
+          />
+          <WindowedWall
+            position={[-(width / 2 - wallThickness / 2), 0, 0]}
+            rotationY={Math.PI / 2}
+            length={length - wallThickness * 2}
+            floors={floorCount}
+            floorHeight={floorHeight}
+            totalHeight={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.west ? doorWidth : 0}
+            material={shellMat}
+          />
+        </>
+      ) : (
+        <>
+          <WallWithDoorway
+            position={[0, 0, length / 2 - wallThickness / 2]}
+            length={width}
+            height={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.south ? doorWidth : 0}
+            doorHeight={3.2}
+            doorOffsets={doors.south ? southDoorOffsets : undefined}
+            material={shellMat}
+          />
+          <WallWithDoorway
+            position={[0, 0, -(length / 2 - wallThickness / 2)]}
+            length={width}
+            height={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.north ? doorWidth : 0}
+            doorHeight={3.2}
+            material={shellMat}
+          />
+          <WallWithDoorway
+            position={[width / 2 - wallThickness / 2, 0, 0]}
+            rotationY={Math.PI / 2}
+            length={length - wallThickness * 2}
+            height={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.east ? doorWidth : 0}
+            doorHeight={3.2}
+            material={shellMat}
+          />
+          <WallWithDoorway
+            position={[-(width / 2 - wallThickness / 2), 0, 0]}
+            rotationY={Math.PI / 2}
+            length={length - wallThickness * 2}
+            height={activeWalkH}
+            thickness={wallThickness}
+            doorWidth={doors.west ? doorWidth : 0}
+            doorHeight={3.2}
+            material={shellMat}
+          />
+        </>
+      )}
 
-      {/* Upper Walkable Floor Slabs & Ceiling */}
+      {/* Upper Walkable Floor Slabs & Guardrailed Staircases */}
       {Array.from({ length: Math.max(0, floorCount - 1) }).map((_, idx) => {
         const y = (idx + 1) * floorHeight;
         return (
@@ -682,14 +1087,22 @@ export const EnterableBuildingShell: React.FC<EnterableShellProps> = ({
               opening={stairOpening}
             />
             {hasStaircase && (
-              <WalkableStaircase
-                position={[sx, y - floorHeight + 0.16, sz]}
-                rotationY={stairRotY}
-                width={3.16}
-                totalRise={floorHeight - 0.05}
-                totalRun={6.2}
-                stepCount={16}
-              />
+              <>
+                <WalkableStaircase
+                  position={[sx, y - floorHeight + 0.16, sz]}
+                  rotationY={stairRotY}
+                  width={3.16}
+                  totalRise={floorHeight - 0.05}
+                  totalRun={6.2}
+                  stepCount={16}
+                />
+                <StairwellGuardrail
+                  position={[sx, y + 0.11, sz]}
+                  width={3.64}
+                  length={7.24}
+                  openEnd={stairRotY === Math.PI ? 'south' : 'north'}
+                />
+              </>
             )}
           </React.Fragment>
         );

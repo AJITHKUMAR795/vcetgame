@@ -8,12 +8,17 @@ import { MainBlockArchitecture } from './MainBlockArchitecture';
 import { VetArtsArchitecture } from './VetArtsArchitecture';
 import { GirlsHostelArchitecture } from './GirlsHostelArchitecture';
 import {
+  CafeteriaCounterSet,
   ClassroomSet,
   ComputerLabSet,
+  ConferenceTableSet,
   DiningTableSet,
   EnterableBuildingShell,
   FloorSlab,
+  GymEquipmentSet,
   HostelRoomSet,
+  LibraryBaySet,
+  LockerBankSet,
   LoungeFurnitureSet,
   MAT_CEILING_LED,
   MAT_DESK_WOOD,
@@ -23,8 +28,10 @@ import {
   MAT_INTERIOR_WALL,
   MAT_METAL_DARK,
   MAT_METAL_STEEL,
+  PowerSubstationSet,
   WalkableStaircase,
   WallWithDoorway,
+  WorkshopMachinerySet,
 } from './InteriorKit';
 
 interface BuildingMeshProps {
@@ -210,9 +217,16 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <ComputerLabSet position={[13, 0.16, -6]} />
           <ComputerLabSet position={[-13, 0.16, 6]} />
           <ClassroomSet position={[13, 0.16, 6]} />
-          {/* 2nd Floor IT Labs */}
-          <ComputerLabSet position={[-13, 3.62, 0]} />
-          <ComputerLabSet position={[13, 3.62, 0]} />
+          <mesh position={[0, 0.52, 8.5]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+            <boxGeometry args={[4.4, 1.04, 1.0]} />
+          </mesh>
+          <LockerBankSet position={[-19, 0.16, 0]} rotationY={Math.PI / 2} />
+          {/* 2nd Floor IT Labs, Conference Boardroom & Incubation Lounge */}
+          <ConferenceTableSet position={[-13, 3.62, -6]} />
+          <ComputerLabSet position={[13, 3.62, -6]} />
+          <ComputerLabSet position={[-13, 3.62, 6]} />
+          <LoungeFurnitureSet position={[13, 3.62, 6]} />
+          <LockerBankSet position={[19, 3.62, 0]} rotationY={-Math.PI / 2} />
           {/* Interior Lobby Pillars */}
           {[-6, 6].map((px, i) => (
             <mesh key={`itcol-${i}`} position={[px, 3.5, 0]} material={MAT_INTERIOR_WALL} castShadow>
@@ -221,19 +235,19 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           ))}
         </EnterableBuildingShell>
 
-        {/* Continuous Horizontal Glazed Ribbon Windows (preserved exterior) */}
-        {[1, 2, 3, 4].map((fl) => (
+        {/* Continuous Horizontal Glazed Ribbon Windows on Solid Upper Stories (Walkable floors 0..1 use WindowedWall) */}
+        {[2, 3, 4].map((fl) => (
           <React.Fragment key={`itwin-${fl}`}>
-            <mesh position={[0, fl * 3.4, L / 2 + 0.1]} material={windowMaterial}>
+            <mesh position={[0, fl * 3.4, L / 2 + 0.1]} material={windowMaterial} userData={{ noCollide: true }}>
               <boxGeometry args={[W - 4, 1.3, 0.2]} />
             </mesh>
-            <mesh position={[0, fl * 3.4, -(L / 2 + 0.1)]} material={windowMaterial}>
+            <mesh position={[0, fl * 3.4, -(L / 2 + 0.1)]} material={windowMaterial} userData={{ noCollide: true }}>
               <boxGeometry args={[W - 4, 1.3, 0.2]} />
             </mesh>
-            <mesh position={[-(W / 2 + 0.1), fl * 3.4, 0]} material={windowMaterial}>
+            <mesh position={[-(W / 2 + 0.1), fl * 3.4, 0]} material={windowMaterial} userData={{ noCollide: true }}>
               <boxGeometry args={[0.2, 1.3, L - 4]} />
             </mesh>
-            <mesh position={[W / 2 + 0.1, fl * 3.4, 0]} material={windowMaterial}>
+            <mesh position={[W / 2 + 0.1, fl * 3.4, 0]} material={windowMaterial} userData={{ noCollide: true }}>
               <boxGeometry args={[0.2, 1.3, L - 4]} />
             </mesh>
           </React.Fragment>
@@ -270,10 +284,13 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           doors={{ south: true, north: true, east: true, west: true }}
           stairPos={[16, 0]}
         >
-          {/* Workshop Workbenches & CAD Drafting Desks */}
-          <ClassroomSet position={[-16, 0.16, 0]} />
+          {/* Heavy Testing Workshops, CAD Labs & Seminar Hall */}
+          <WorkshopMachinerySet position={[-16, 0.16, 0]} />
           <ComputerLabSet position={[0, 0.16, 0]} />
-          <ClassroomSet position={[-12, 3.72, 0]} />
+          <LockerBankSet position={[-25, 0.16, 0]} rotationY={Math.PI / 2} />
+          <WorkshopMachinerySet position={[-16, 3.72, 0]} />
+          <ConferenceTableSet position={[0, 3.72, 0]} />
+          <LoungeFurnitureSet position={[23, 3.72, 0]} rotationY={-Math.PI / 2} />
         </EnterableBuildingShell>
 
         {/* Upper Maroon Levels (8..17m) preserving exact exterior silhouette */}
@@ -281,11 +298,16 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <boxGeometry args={[W, 9, L]} />
         </mesh>
 
-        {/* Window bands */}
-        {[1, 2, 3, 4].map((fl) => (
-          <mesh key={`cmwin-${fl}`} position={[0, fl * 3.4, L / 2 + 0.1]} material={windowMaterial}>
-            <boxGeometry args={[W - 4, 1.3, 0.2]} />
-          </mesh>
+        {/* Upper Solid Story Window Bands (Walkable floors 0..1 use WindowedWall) */}
+        {[2, 3, 4].map((fl) => (
+          <React.Fragment key={`cmwin-${fl}`}>
+            <mesh position={[0, fl * 3.4, L / 2 + 0.1]} material={windowMaterial} userData={{ noCollide: true }}>
+              <boxGeometry args={[W - 4, 1.3, 0.2]} />
+            </mesh>
+            <mesh position={[0, fl * 3.4, -(L / 2 + 0.1)]} material={windowMaterial} userData={{ noCollide: true }}>
+              <boxGeometry args={[W - 4, 1.3, 0.2]} />
+            </mesh>
+          </React.Fragment>
         ))}
 
         {/* Parapet */}
@@ -316,6 +338,11 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           doors={{ south: true, north: true, east: true }}
           stairPos={[18, 0]}
         >
+          {/* Warden Reception & Corridor Lockers */}
+          <mesh position={[-22, 0.52, 0]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+            <boxGeometry args={[1.0, 1.04, 4.0]} />
+          </mesh>
+          <LockerBankSet position={[-10, 0.16, 0]} />
           {[-16, -6, 4].map((rx, ri) => (
             <React.Fragment key={`mroom-${ri}`}>
               <HostelRoomSet position={[rx, 0.16, -4]} />
@@ -323,15 +350,17 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
               <HostelRoomSet position={[rx, 3.62, -4]} />
             </React.Fragment>
           ))}
+          <LibraryBaySet position={[-12, 3.62, 3.2]} rotationY={Math.PI} />
+          <LoungeFurnitureSet position={[6, 3.62, 3.8]} rotationY={Math.PI} />
         </EnterableBuildingShell>
 
-        {/* Balcony / Window Grids */}
-        {[1, 2, 3].map((fl) => (
+        {/* Upper Solid Story Window Grids (Walkable floors 0..1 use WindowedWall) */}
+        {[2, 3].map((fl) => (
           <React.Fragment key={`mhwin-${fl}`}>
-            <mesh position={[0, fl * 3.2, L / 2 + 0.1]} material={windowMaterial}>
+            <mesh position={[0, fl * 3.2, L / 2 + 0.1]} material={windowMaterial} userData={{ noCollide: true }}>
               <boxGeometry args={[W - 4, 1.1, 0.2]} />
             </mesh>
-            <mesh position={[0, fl * 3.2, -(L / 2 + 0.1)]} material={windowMaterial}>
+            <mesh position={[0, fl * 3.2, -(L / 2 + 0.1)]} material={windowMaterial} userData={{ noCollide: true }}>
               <boxGeometry args={[W - 4, 1.1, 0.2]} />
             </mesh>
           </React.Fragment>
@@ -353,7 +382,6 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     <GirlsHostelArchitecture
       wallCreamMat={wallCreamMat}
       wallWhiteMat={wallWhiteMat}
-      wallTerracottaMat={wallTerracottaMat}
       slateRoofMaterial={slateRoofMaterial}
       windowMaterial={windowMaterial}
       isNight={isNight}
@@ -382,39 +410,49 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
         >
           {/* Indoor Badminton Court Markings & Net Posts */}
           <mesh position={[0, 0.17, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[W * 0.65, L * 0.6]} />
+            <planeGeometry args={[W * 0.42, L * 0.6]} />
             <meshStandardMaterial color="#15803d" roughness={0.6} />
           </mesh>
           <mesh position={[0, 0.9, 0]} material={MAT_METAL_STEEL}>
             <boxGeometry args={[0.08, 1.5, L * 0.55]} />
           </mesh>
-          {/* Bleachers */}
-          {[-W * 0.38, W * 0.38].map((bx, i) => (
+          {/* Fitness Gym Zone (West Side) */}
+          <GymEquipmentSet position={[-12, 0.16, -4]} />
+          <GymEquipmentSet position={[-12, 0.16, 4]} rotationY={Math.PI} />
+          <LockerBankSet position={[-16.5, 0.16, 0]} rotationY={Math.PI / 2} />
+          {/* Table Tennis Arena (East Side) */}
+          {[-3.6, 3.6].map((tz, ti) => (
+            <mesh key={`ig-tt-${ti}`} position={[12, 0.78, tz]} material={MAT_METAL_DARK} castShadow>
+              <boxGeometry args={[2.8, 0.12, 1.5]} />
+            </mesh>
+          ))}
+          {/* Spectator Bleachers & High-Bay LEDs */}
+          {[-W * 0.44, W * 0.44].map((bx, i) => (
             <mesh key={`bleacher-${i}`} position={[bx, 0.5, 0]} material={MAT_DESK_WOOD} castShadow>
-              <boxGeometry args={[2.2, 0.85, L * 0.65]} />
+              <boxGeometry args={[1.6, 0.85, L * 0.55]} />
             </mesh>
           ))}
           <mesh position={[0, H - 0.5, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-            <boxGeometry args={[W * 0.5, 0.08, 2.0]} />
+            <boxGeometry args={[W * 0.6, 0.08, 2.0]} />
           </mesh>
         </EnterableBuildingShell>
 
         <mesh position={[0, H + 0.9, 0]} castShadow material={slateRoofMaterial}>
           <boxGeometry args={[W + 2.0, 1.4, L + 2.0]} />
         </mesh>
-        {/* Exterior Clerestory Window Band & Green Stripe above doorway */}
-        <mesh position={[0, H - 0.8, L / 2 + 0.08]} material={windowMaterial}>
-          <boxGeometry args={[W, 1.2, 0.14]} />
+        {/* Exterior Clerestory Window Band & Green Stripe above WindowedWall */}
+        <mesh position={[0, H - 0.8, L / 2 + 0.08]} material={windowMaterial} userData={{ noCollide: true }}>
+          <boxGeometry args={[W, 1.1, 0.14]} />
         </mesh>
-        <mesh position={[0, H - 0.8, -(L / 2 + 0.08)]} material={windowMaterial}>
-          <boxGeometry args={[W, 1.2, 0.14]} />
+        <mesh position={[0, H - 0.8, -(L / 2 + 0.08)]} material={windowMaterial} userData={{ noCollide: true }}>
+          <boxGeometry args={[W, 1.1, 0.14]} />
         </mesh>
-        <mesh position={[0, H / 2 + 0.4, L / 2 + 0.06]}>
-          <boxGeometry args={[W + 0.1, 0.7, 0.12]} />
+        <mesh position={[0, H / 2 + 0.4, L / 2 + 0.06]} userData={{ noCollide: true }}>
+          <boxGeometry args={[W + 0.1, 0.6, 0.12]} />
           <meshStandardMaterial color="#15803d" />
         </mesh>
-        <mesh position={[0, H / 2 + 0.4, -(L / 2 + 0.06)]}>
-          <boxGeometry args={[W + 0.1, 0.7, 0.12]} />
+        <mesh position={[0, H / 2 + 0.4, -(L / 2 + 0.06)]} userData={{ noCollide: true }}>
+          <boxGeometry args={[W + 0.1, 0.6, 0.12]} />
           <meshStandardMaterial color="#15803d" />
         </mesh>
       </group>
@@ -518,7 +556,10 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
         >
           <ClassroomSet position={[-4, 0.16, 0]} />
           <ComputerLabSet position={[8, 0.16, 0]} />
+          <LockerBankSet position={[-22, 0.16, 0]} rotationY={Math.PI / 2} />
           <ClassroomSet position={[0, 3.62, 0]} />
+          <ConferenceTableSet position={[12, 3.62, 0]} />
+          <LoungeFurnitureSet position={[-20, 3.62, 0]} rotationY={Math.PI / 2} />
         </EnterableBuildingShell>
 
         {/* Connected Extension Wing (14 x 18, clear of Canteen) */}
@@ -537,6 +578,7 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
             stairPos={[3.4, 1.5]}
           >
             <LoungeFurnitureSet position={[-3.2, 0.16, -2]} rotationY={Math.PI / 2} />
+            <LockerBankSet position={[6.2, 0.16, -5]} rotationY={-Math.PI / 2} />
             <LoungeFurnitureSet position={[-3.2, 3.62, -2]} rotationY={Math.PI / 2} />
           </EnterableBuildingShell>
         </group>
@@ -546,8 +588,8 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <boxGeometry args={[5.4, 0.16, 1.8]} />
         </mesh>
 
-        {[1, 2, 3].map((f) => (
-          <mesh key={`lw-${f}`} position={[0, f * 3.4, -(mainL / 2 + 0.1)]} material={windowMaterial}>
+        {[2, 3].map((f) => (
+          <mesh key={`lw-${f}`} position={[0, f * 3.4, -(mainL / 2 + 0.1)]} material={windowMaterial} userData={{ noCollide: true }}>
             <boxGeometry args={[mainW - 6, 1.3, 0.2]} />
           </mesh>
         ))}
@@ -560,7 +602,6 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     const W = building.dimensions.outerWidth || 44;
     const L = building.dimensions.outerLength || 22;
     const H = building.dimensions.height || 5.5;
-    const sideWinW = (W - 9) / 2;
 
     return (
       <group>
@@ -576,15 +617,13 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           doorWidth={5.4}
           hasStaircase={false}
         >
-          {/* Food Service Counter along North Kitchen Wall */}
-          <mesh position={[0, 0.6, -L / 2 + 2.8]} material={MAT_METAL_STEEL} castShadow receiveShadow>
-            <boxGeometry args={[W * 0.58, 1.05, 1.2]} />
-          </mesh>
+          {/* Detailed Food Service Counter & Menu Display along North Kitchen Wall */}
+          <CafeteriaCounterSet position={[0, 0.16, -L / 2 + 2.8]} width={W * 0.58} />
           {/* Dining Table & Bench Rows */}
-          {[-12, 0, 12].map((tx, ti) => (
+          {[-11, 0, 11].map((tx, ti) => (
             <React.Fragment key={`canteen-col-${ti}`}>
-              <DiningTableSet position={[tx, 0.16, -2.5]} />
-              <DiningTableSet position={[tx, 0.16, 4.0]} />
+              <DiningTableSet position={[tx, 0.16, -1.6]} />
+              <DiningTableSet position={[tx, 0.16, 3.4]} />
             </React.Fragment>
           ))}
           <mesh position={[0, H - 0.45, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
@@ -600,20 +639,6 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           <boxGeometry args={[W * 0.6, 0.8, L * 0.45]} />
           <meshStandardMaterial color="#475569" roughness={0.4} />
         </mesh>
-
-        {/* Exterior Glass Windows Flanking the Open Entrances (Never blocking interior!) */}
-        {[-W / 2 + sideWinW / 2 + 1.5, W / 2 - sideWinW / 2 - 1.5].map((wx, wi) => (
-          <React.Fragment key={`cant-win-${wi}`}>
-            <mesh position={[wx, H * 0.52, L / 2 + 0.08]}>
-              <boxGeometry args={[sideWinW, H * 0.5, 0.14]} />
-              <primitive object={windowMaterial} attach="material" />
-            </mesh>
-            <mesh position={[wx, H * 0.52, -(L / 2 + 0.08)]}>
-              <boxGeometry args={[sideWinW, H * 0.5, 0.14]} />
-              <primitive object={windowMaterial} attach="material" />
-            </mesh>
-          </React.Fragment>
-        ))}
 
         {/* Front outdoor dining veranda with white perimeter pillars */}
         <group position={[0, 0, L / 2 + 2.5]}>
@@ -721,7 +746,6 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
   const renderVetArts = () => (
     <VetArtsArchitecture
       wallWhiteMat={wallWhiteMat}
-      wallTerracottaMat={wallTerracottaMat}
       windowMaterial={windowMaterial}
       blueRoofMaterial={blueRoofMaterial}
       solarMaterial={solarMaterial}
@@ -870,7 +894,6 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
     const W = building.dimensions.outerWidth || 32;
     const L = building.dimensions.outerLength || 18;
     const H = building.dimensions.height || 6.5;
-    const glassSideW = (W - 8.5) / 2;
 
     return (
       <group>
@@ -886,27 +909,17 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           doorWidth={4.8}
           hasStaircase={false}
         >
-          <LoungeFurnitureSet position={[-8, 0.16, 0]} />
-          <LoungeFurnitureSet position={[8, 0.16, 0]} />
-          {/* Recreation Table Tennis Table */}
-          <mesh position={[0, 0.78, -2]} material={MAT_METAL_DARK} castShadow>
+          <LoungeFurnitureSet position={[-10, 0.16, 0]} />
+          <LoungeFurnitureSet position={[10, 0.16, 0]} />
+          <LibraryBaySet position={[0, 0.16, 3.2]} rotationY={Math.PI} />
+          {/* Coffee Bar & Table Tennis Station */}
+          <mesh position={[-4.2, 0.52, -5.2]} material={MAT_DESK_WOOD} castShadow receiveShadow>
+            <boxGeometry args={[4.4, 1.04, 1.1]} />
+          </mesh>
+          <mesh position={[3.2, 0.78, -3.5]} material={MAT_METAL_DARK} castShadow>
             <boxGeometry args={[2.8, 0.12, 1.6]} />
           </mesh>
         </EnterableBuildingShell>
-
-        {/* Panoramic Glass Facade Ribbons Flanking Entrances */}
-        {[-W / 2 + glassSideW / 2 + 1.5, W / 2 - glassSideW / 2 - 1.5].map((gx, gi) => (
-          <React.Fragment key={`lounge-win-${gi}`}>
-            <mesh position={[gx, H * 0.54, L / 2 + 0.06]}>
-              <boxGeometry args={[glassSideW, H * 0.62, 0.12]} />
-              <primitive object={windowMaterial} attach="material" />
-            </mesh>
-            <mesh position={[gx, H * 0.54, -L / 2 - 0.06]}>
-              <boxGeometry args={[glassSideW, H * 0.62, 0.12]} />
-              <primitive object={windowMaterial} attach="material" />
-            </mesh>
-          </React.Fragment>
-        ))}
 
         {/* Modern Flat Cantilever Overhang Roof */}
         <mesh position={[0, H + 0.4, 0]} castShadow material={slateRoofMaterial}>
@@ -950,17 +963,17 @@ export const BuildingMesh: React.FC<BuildingMeshProps> = ({
           floorMaterial={MAT_FLOOR_GRANITE}
           doors={{ south: true }}
           doorWidth={4.6}
+          windowedWalls={false}
           hasStaircase={false}
         >
-          {/* Interior Switchgear Control Panels */}
-          <mesh position={[-4.5, 1.1, -2.5]} material={MAT_METAL_DARK} castShadow>
-            <boxGeometry args={[3.2, 2.2, 1.1]} />
-          </mesh>
-          <mesh position={[4.5, 1.1, -2.5]} material={MAT_METAL_DARK} castShadow>
-            <boxGeometry args={[3.2, 2.2, 1.1]} />
+          {/* Interior HV Switchgear & Transformer Control Panels */}
+          <PowerSubstationSet position={[-4.5, 0.16, -2.5]} />
+          <PowerSubstationSet position={[4.5, 0.16, -2.5]} />
+          <mesh position={[0, 0.85, -2.5]} material={MAT_METAL_STEEL} castShadow>
+            <boxGeometry args={[2.0, 1.5, 1.0]} />
           </mesh>
           <mesh position={[0, H - 0.4, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
-            <boxGeometry args={[4.5, 0.06, 0.8]} />
+            <boxGeometry args={[6.5, 0.06, 0.8]} />
           </mesh>
         </EnterableBuildingShell>
 

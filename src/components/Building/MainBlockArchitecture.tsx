@@ -5,9 +5,13 @@ import * as THREE from 'three';
 import {
   ClassroomSet,
   ComputerLabSet,
+  ConferenceTableSet,
   FloorSlab,
   LibraryBaySet,
+  LockerBankSet,
+  LoungeFurnitureSet,
   MAT_CEILING_LED,
+  MAT_COMBAT_GLASS,
   MAT_DESK_WOOD,
   MAT_FLOOR_GRANITE,
   MAT_FLOOR_TILE,
@@ -17,6 +21,8 @@ import {
   StairwellGuardrail,
   WalkableStaircase,
   WallWithDoorway,
+  WindowedWall,
+  WorkshopMachinerySet,
 } from './InteriorKit';
 
 interface MainBlockArchitectureProps {
@@ -70,47 +76,63 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
         <FloorSlab width={wingEW - 0.2} length={cl + 0.6} y={0.08} thickness={0.16} material={MAT_FLOOR_GRANITE} />
       </group>
 
-      {/* Outer Perimeter Walls (0..10.5m) with Doorways aligned to Porticos & Entrances */}
-      {/* Outer South Wall (Front Glass Atrium Entrance) */}
-      <WallWithDoorway
+      {/* Outer Perimeter Walls (0..10.5m) with Doorways & Real Shoot-Through Combat Windows */}
+      {/* Outer South Wall (Front Glass Atrium Entrance — bays aligned between terracotta piers) */}
+      <WindowedWall
         position={[0, 0, L / 2 - wallT / 2]}
         length={W}
-        height={walkH}
+        floors={3}
+        floorHeight={3.5}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={5.4}
         doorHeight={3.4}
+        windowCenters={[-30, -22, -14, 14, 22, 30]}
+        bayWidth={4.4}
         material={wallWhiteMat}
       />
       {/* Outer North Wall (Rear Courtyard / Arts Block Approach Entrance) */}
-      <WallWithDoorway
+      <WindowedWall
         position={[0, 0, -(L / 2 - wallT / 2)]}
         length={W}
-        height={walkH}
+        floors={3}
+        floorHeight={3.5}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={4.8}
         doorHeight={3.4}
+        windowCenters={[-28, -20, -8, 8, 20, 28]}
+        bayWidth={4.4}
         material={wallWhiteMat}
       />
-      {/* Outer West Wall (Whole 74m length split: wingNS ends + cl middle doorway) */}
-      <WallWithDoorway
+      {/* Outer West Wall */}
+      <WindowedWall
         position={[-(W / 2 - wallT / 2), 0, 0]}
         rotationY={Math.PI / 2}
         length={L - wallT * 2}
-        height={walkH}
+        floors={3}
+        floorHeight={3.5}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={4.6}
         doorHeight={3.4}
+        windowCenters={[-28, -20, -12, 12, 20, 28]}
+        bayWidth={4.4}
         material={wallWhiteMat}
       />
       {/* Outer East Wall (VELALAR Colonnaded Side Portico Entrance) */}
-      <WallWithDoorway
+      <WindowedWall
         position={[W / 2 - wallT / 2, 0, 0]}
         rotationY={Math.PI / 2}
         length={L - wallT * 2}
-        height={walkH}
+        floors={3}
+        floorHeight={3.5}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={5.4}
         doorHeight={3.4}
+        windowCenters={[-28, -20, -12, 12, 20, 28]}
+        bayWidth={4.4}
         material={wallWhiteMat}
       />
 
@@ -316,7 +338,7 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
       {/* Ground Floor West Wing: Classroom */}
       <ClassroomSet position={[-24, 0.16, 8]} rotationY={Math.PI / 2} />
 
-      {/* Ground Floor East Wing: Admin / Reception Hall */}
+      {/* Ground Floor East Wing: Admin Reception & Boardroom */}
       <group position={[24, 0.16, -8]}>
         <mesh position={[0, 0.45, 0]} material={MAT_METAL_DARK} castShadow receiveShadow>
           <boxGeometry args={[4.5, 0.9, 1.2]} />
@@ -325,13 +347,22 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
           <boxGeometry args={[2.5, 0.06, 3.5]} />
         </mesh>
       </group>
+      <ConferenceTableSet position={[24, 0.16, -27]} />
+      <LockerBankSet position={[-20, 0.16, -18.5]} />
+      <LockerBankSet position={[20, 0.16, 18.5]} rotationY={Math.PI} />
 
-      {/* Floor 1 (3.5m) & Floor 2 (7.0m): CSE Computer Labs & Classrooms */}
+      {/* Floor 1 (3.62m) & Floor 2 (7.12m): CSE Labs, ECE Lab, Boardroom & Classrooms */}
       <ComputerLabSet position={[-14, 3.62, 27]} />
       <ClassroomSet position={[14, 3.62, 27]} />
       <ComputerLabSet position={[0, 3.62, -27]} />
+      <WorkshopMachinerySet position={[-24, 3.62, 8]} rotationY={Math.PI / 2} />
+      <LoungeFurnitureSet position={[24, 3.62, -6]} rotationY={-Math.PI / 2} />
       <ClassroomSet position={[-14, 7.12, 27]} />
       <ComputerLabSet position={[14, 7.12, -27]} />
+      <ConferenceTableSet position={[0, 7.12, 27]} />
+      <LibraryBaySet position={[-24, 7.12, 8]} rotationY={Math.PI / 2} />
+      <LockerBankSet position={[20, 3.62, 18.5]} rotationY={Math.PI} />
+      <LockerBankSet position={[-20, 7.12, -18.5]} />
 
       {/* Interior Partition Walls with Open Corridor Doors on Ground & Upper Floors */}
       {[0, 3.5, 7.0].map((fy, fi) => (
@@ -400,8 +431,8 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
         </mesh>
       ))}
 
-      {/* Window bands across 6 floors (Floor 1 band at y=3.4m is above doorway lintel) */}
-      {[1, 2, 3, 4, 5].map((fl) => (
+      {/* Exterior Ribbon Windows for Upper Solid Floors 3..5 (Floors 0..2 use open WindowedWall bays) */}
+      {[3, 4, 5].map((fl) => (
         <React.Fragment key={`win-${fl}`}>
           <mesh position={[0, fl * 3.4, L / 2 + 0.1]} material={windowMaterial} userData={{ noCollide: true }}>
             <boxGeometry args={[W - 6, 1.2, 0.2]} />
@@ -445,15 +476,13 @@ export const MainBlockArchitecture: React.FC<MainBlockArchitectureProps> = ({
       {/* 1. FRONT SOUTH ENTRANCE: Open Glass Atrium & 2-Step Staircase */}
       <group position={[0, 0, L / 2 + 3.8]}>
         {/* Upper Glass Transom above 3.5m Open Doorway */}
-        <mesh position={[0, 5.9, -3.5]}>
-          <boxGeometry args={[14, 4.6, 0.4]} />
-          <primitive object={windowMaterial} attach="material" />
+        <mesh position={[0, 5.9, -3.5]} material={MAT_COMBAT_GLASS} userData={{ noCollide: true }}>
+          <boxGeometry args={[14, 4.6, 0.2]} />
         </mesh>
-        {/* Left & Right Glass Atrium Sidelights flanking open doorway */}
+        {/* Left & Right Glass Atrium Sidelights flanking open doorway (Shoot-through tactical glass) */}
         {[-4.8, 4.8].map((gx, gi) => (
-          <mesh key={`atrium-side-${gi}`} position={[gx, 1.8, -3.5]}>
-            <boxGeometry args={[4.4, 3.6, 0.4]} />
-            <primitive object={windowMaterial} attach="material" />
+          <mesh key={`atrium-side-${gi}`} position={[gx, 1.8, -3.5]} material={MAT_COMBAT_GLASS} userData={{ noCollide: true }}>
+            <boxGeometry args={[4.4, 3.6, 0.15]} />
           </mesh>
         ))}
         {/* Sliding Glass Doors (Parted Open, Non-Colliding) */}

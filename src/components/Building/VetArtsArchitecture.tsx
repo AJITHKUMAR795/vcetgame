@@ -5,10 +5,13 @@ import * as THREE from 'three';
 import {
   ClassroomSet,
   ComputerLabSet,
+  ConferenceTableSet,
   FloorSlab,
   LibraryBaySet,
+  LockerBankSet,
   LoungeFurnitureSet,
   MAT_CEILING_LED,
+  MAT_COMBAT_GLASS,
   MAT_DESK_WOOD,
   MAT_FLOOR_GRANITE,
   MAT_FLOOR_TILE,
@@ -17,11 +20,11 @@ import {
   StairwellGuardrail,
   WalkableStaircase,
   WallWithDoorway,
+  WindowedWall,
 } from './InteriorKit';
 
 interface VetArtsArchitectureProps {
   wallWhiteMat: THREE.Material;
-  wallTerracottaMat: THREE.Material;
   windowMaterial: THREE.Material;
   blueRoofMaterial: THREE.Material;
   solarMaterial: THREE.Material;
@@ -31,14 +34,12 @@ interface VetArtsArchitectureProps {
 /**
  * VET Institute of Arts & Science (75m x 35m at [27, 0, -80]).
  * Features 3 full walkable floors with high ceilings, twin dog-leg staircases,
- * institutional terracotta-and-white exterior matching VCET Main Block, clean pitched
- * blue standing-seam roof (zero barrel semi-circles), and Main-Block-style portico
- * entrances facing West (-X) and South (+Z).
+ * crisp white architectural pilasters (red/terracotta accent stays exclusive to Main Block),
+ * real shoot-through WindowedWall combat bays on all 3 floors, clean pitched blue roof,
+ * and Main-Block-style portico entrances facing West (-X) and South (+Z).
  */
 export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
   wallWhiteMat,
-  wallTerracottaMat,
-  windowMaterial,
   blueRoofMaterial,
   solarMaterial,
   isNight,
@@ -52,7 +53,7 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
 
   return (
     <group>
-      {/* ===================== 1. GROUND FLOOR & PERIMETER WALLS (0..11.6m) ===================== */}
+      {/* ===================== 1. GROUND FLOOR & WINDOWED PERIMETER WALLS (0..11.6m) ===================== */}
       <FloorSlab
         width={W - 0.2}
         length={L - 0.2}
@@ -61,52 +62,66 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         material={MAT_FLOOR_GRANITE}
       />
 
-      {/* Outer Perimeter Walls with Wide Open Portico Entrances */}
-      {/* South Wall (+Z facing Main Block) */}
-      <WallWithDoorway
+      {/* South Wall (+Z facing Main Block — real cut-out shoot-through windows across all 3 floors) */}
+      <WindowedWall
         position={[0, 0, L / 2 - wallT / 2]}
         length={W}
-        height={walkH}
+        floors={3}
+        floorHeight={floorH}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={5.6}
         doorHeight={3.45}
+        windowCenters={[-30, -24, -12, 12, 26, 32]}
+        bayWidth={4.2}
         material={wallWhiteMat}
       />
       {/* North Wall (-Z facing Girls Hostel) */}
-      <WallWithDoorway
+      <WindowedWall
         position={[0, 0, -(L / 2 - wallT / 2)]}
         length={W}
-        height={walkH}
+        floors={3}
+        floorHeight={floorH}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={5.2}
         doorHeight={3.45}
+        windowCenters={[-30, -24, -12, -6, 6, 12, 26, 32]}
+        bayWidth={4.2}
         material={wallWhiteMat}
       />
-      {/* West Wall (-X primary Main-Block-style entrance facing North Spine Road) */}
-      <WallWithDoorway
+      {/* West Wall (-X primary Main-Block-style glass atrium entrance) */}
+      <WindowedWall
         position={[-(W / 2 - wallT / 2), 0, 0]}
         rotationY={Math.PI / 2}
         length={L - wallT * 2}
-        height={walkH}
+        floors={3}
+        floorHeight={floorH}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={5.6}
         doorHeight={3.45}
+        windowCenters={[-11, 11]}
+        bayWidth={4.2}
         material={wallWhiteMat}
       />
       {/* East Wall (+X) */}
-      <WallWithDoorway
+      <WindowedWall
         position={[W / 2 - wallT / 2, 0, 0]}
         rotationY={Math.PI / 2}
         length={L - wallT * 2}
-        height={walkH}
+        floors={3}
+        floorHeight={floorH}
+        totalHeight={walkH}
         thickness={wallT}
         doorWidth={5.0}
         doorHeight={3.45}
+        windowCenters={[-11, 11]}
+        bayWidth={4.2}
         material={wallWhiteMat}
       />
 
       {/* ===================== 2. UPPER FLOOR SLABS & ROOF CEILING ===================== */}
-      {/* Floor 1 (y = 3.69 -> top 3.81) with Flight 1 Stairwell Cutout */}
       <FloorSlab
         width={W - 0.5}
         length={L - 0.5}
@@ -115,7 +130,6 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         material={MAT_FLOOR_TILE}
         opening={{ x: 12.0, z: 0, w: 3.6, l: 7.4 }}
       />
-      {/* Floor 2 (y = 7.34 -> top 7.46) with Flight 2 Stairwell Cutout */}
       <FloorSlab
         width={W - 0.5}
         length={L - 0.5}
@@ -124,7 +138,6 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         material={MAT_FLOOR_TILE}
         opening={{ x: 16.2, z: 0, w: 3.6, l: 7.4 }}
       />
-      {/* Top Ceiling Slab (y = 11.6..12.0) leaving generous ~4.1m ceiling on Floor 2 */}
       <FloorSlab
         width={W}
         length={L}
@@ -133,8 +146,7 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         material={MAT_INTERIOR_WALL}
       />
 
-      {/* ===================== 3. TWIN DOG-LEG GRAND STAIRCASES (ZERO HEADROOM CLASH) ===================== */}
-      {/* Flight 1: Ground (0.16) -> Floor 1 (3.81) */}
+      {/* ===================== 3. TWIN DOG-LEG GRAND STAIRCASES ===================== */}
       <WalkableStaircase
         position={[12.0, 0.16, 0]}
         width={3.2}
@@ -148,8 +160,6 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         length={7.44}
         openEnd="north"
       />
-
-      {/* Flight 2: Floor 1 (3.81) -> Floor 2 (7.46) */}
       <WalkableStaircase
         position={[16.2, 3.81, 0]}
         rotationY={Math.PI}
@@ -179,12 +189,12 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
             <boxGeometry args={[1.2, 0.6, 3.6]} />
           </mesh>
         ))}
-        <mesh position={[0, 3.35, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
+        <mesh position={[0, 3.4, 0]} material={MAT_CEILING_LED} userData={{ noCollide: true }}>
           <boxGeometry args={[1.4, 0.06, 8.2]} />
         </mesh>
       </group>
 
-      {/* Full-Height Structural Atrium Columns along Central Gallery */}
+      {/* Structural Atrium Columns along Central Gallery */}
       {[-2, 6].map((cx, ci) =>
         [-7.5, 7.5].map((cz, ri) => (
           <mesh
@@ -198,19 +208,22 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         ))
       )}
 
-      {/* Ground Floor Classrooms & Labs */}
+      {/* Ground Floor Classrooms, Seminar Room & Labs */}
       <ClassroomSet position={[-12, 0.16, -10]} />
       <ClassroomSet position={[-12, 0.16, 10]} rotationY={Math.PI} />
+      <ConferenceTableSet position={[-3, 0.16, 0]} />
       <ComputerLabSet position={[28, 0.16, -8]} />
       <ClassroomSet position={[28, 0.16, 8]} rotationY={Math.PI} />
+      <LockerBankSet position={[-18.3, 0.16, -8]} rotationY={-Math.PI / 2} />
 
-      {/* Floor 1 (y = 3.81) Digital Computing Center, Library & Classrooms */}
+      {/* Floor 1 (y = 3.81) Digital Computing Center, Library & Faculty Lounge */}
       <ComputerLabSet position={[-26, 3.81, -8]} />
       <LibraryBaySet position={[-26, 3.81, 8]} rotationY={Math.PI} />
       <ClassroomSet position={[-8, 3.81, -10]} />
       <LoungeFurnitureSet position={[-8, 3.81, 10]} />
       <ComputerLabSet position={[28, 3.81, -8]} />
-      <LoungeFurnitureSet position={[28, 3.81, 8]} />
+      <ConferenceTableSet position={[28, 3.81, 8]} />
+      <LockerBankSet position={[20.3, 3.81, 8]} rotationY={Math.PI / 2} />
 
       {/* Floor 2 (y = 7.46) Upper Lecture Halls, AI Lab & Study Lounge */}
       <ClassroomSet position={[-26, 7.46, -10]} />
@@ -218,7 +231,8 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
       <LibraryBaySet position={[-8, 7.46, -9]} />
       <ClassroomSet position={[-8, 7.46, 10]} rotationY={Math.PI} />
       <ComputerLabSet position={[28, 7.46, -8]} />
-      <ClassroomSet position={[28, 7.46, 8]} rotationY={Math.PI} />
+      <LoungeFurnitureSet position={[28, 7.46, 8]} />
+      <LockerBankSet position={[-18.3, 7.46, 8]} rotationY={-Math.PI / 2} />
 
       {/* Interior Partition Walls with Open Corridor Doors on All 3 Floors */}
       {[0, 3.81, 7.46].map((fy, fi) => {
@@ -249,48 +263,15 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         );
       })}
 
-      {/* ===================== 5. INSTITUTIONAL EXTERIOR (NO SEMI-CIRCLES!) ===================== */}
-      {/* Terracotta Vertical Accent Piers matching Main Block */}
-      {[-30, -20, -10, 10, 20, 30].map((xOff, i) => (
-        <React.Fragment key={`arts-pier-${i}`}>
-          <mesh position={[xOff, H / 2, L / 2 + 0.16]} castShadow material={wallTerracottaMat} userData={{ noCollide: true }}>
-            <boxGeometry args={[2.6, H - 0.6, 0.34]} />
-          </mesh>
-          <mesh position={[xOff, H / 2, -(L / 2 + 0.16)]} castShadow material={wallTerracottaMat} userData={{ noCollide: true }}>
-            <boxGeometry args={[2.6, H - 0.6, 0.34]} />
-          </mesh>
-        </React.Fragment>
-      ))}
-      {[-11, 11].map((zOff, i) => (
-        <React.Fragment key={`arts-side-pier-${i}`}>
-          <mesh position={[-(W / 2 + 0.16), H / 2, zOff]} castShadow material={wallTerracottaMat} userData={{ noCollide: true }}>
-            <boxGeometry args={[0.34, H - 0.6, 2.6]} />
-          </mesh>
-          <mesh position={[W / 2 + 0.16, H / 2, zOff]} castShadow material={wallTerracottaMat} userData={{ noCollide: true }}>
-            <boxGeometry args={[0.34, H - 0.6, 2.6]} />
-          </mesh>
-        </React.Fragment>
+      {/* ===================== 5. CLEAN WHITE/BLUE EXTERIOR (NO RED PAINT, NO SEMI-CIRCLES) ===================== */}
+      {/* Crisp Architectural Floor Belt Bands */}
+      {[3.69, 7.34, 11.7].map((by, bi) => (
+        <mesh key={`arts-belt-${bi}`} position={[0, by, 0]} material={MAT_FLOOR_GRANITE} userData={{ noCollide: true }}>
+          <boxGeometry args={[W + 0.3, 0.24, L + 0.3]} />
+        </mesh>
       ))}
 
-      {/* 3-Story Glazed Ribbon Window Bands (Non-Colliding Exterior Detailing) */}
-      {[1, 2].map((fl) => (
-        <React.Fragment key={`arts-win-${fl}`}>
-          <mesh position={[0, fl * 3.7 + 1.75, L / 2 + 0.1]} material={windowMaterial} userData={{ noCollide: true }}>
-            <boxGeometry args={[W - 5, 1.4, 0.16]} />
-          </mesh>
-          <mesh position={[0, fl * 3.7 + 1.75, -(L / 2 + 0.1)]} material={windowMaterial} userData={{ noCollide: true }}>
-            <boxGeometry args={[W - 5, 1.4, 0.16]} />
-          </mesh>
-          <mesh position={[-(W / 2 + 0.1), fl * 3.7 + 1.75, 0]} material={windowMaterial} userData={{ noCollide: true }}>
-            <boxGeometry args={[0.16, 1.4, L - 5]} />
-          </mesh>
-          <mesh position={[W / 2 + 0.1, fl * 3.7 + 1.75, 0]} material={windowMaterial} userData={{ noCollide: true }}>
-            <boxGeometry args={[0.16, 1.4, L - 5]} />
-          </mesh>
-        </React.Fragment>
-      ))}
-
-      {/* Architectural Pitched Light-Blue Standing-Seam Roof & Solar Array (No Semi-Circles) */}
+      {/* Standing-Seam Pitched Blue Roof & Solar Array */}
       <group position={[0, H + 0.9, 0]}>
         <mesh castShadow receiveShadow material={blueRoofMaterial}>
           <boxGeometry args={[W + 2.2, 1.8, L + 2.2]} />
@@ -311,21 +292,16 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
       </group>
 
       {/* ===================== 6. MAIN-BLOCK-STYLE PORTICO ENTRANCES ===================== */}
-      {/* Primary West Entrance Portico (-X facing North Spine Road — exact match to Main Block Front Entrance direction & design) */}
+      {/* Primary West Entrance Portico (-X facing North Spine Road) */}
       <group position={[-(W / 2 + 3.8), 0, 0]} rotation={[0, -Math.PI / 2, 0]}>
-        {/* Upper Glass Atrium Transom above 3.45m Open Doorway */}
-        <mesh position={[0, 5.9, -3.5]}>
-          <boxGeometry args={[14, 4.6, 0.4]} />
-          <primitive object={windowMaterial} attach="material" />
+        <mesh position={[0, 5.9, -3.5]} material={MAT_COMBAT_GLASS} userData={{ noCollide: true }}>
+          <boxGeometry args={[14, 4.6, 0.2]} />
         </mesh>
-        {/* Left & Right Glass Atrium Sidelights */}
         {[-4.8, 4.8].map((gx, gi) => (
-          <mesh key={`arts-w-side-${gi}`} position={[gx, 1.8, -3.5]}>
-            <boxGeometry args={[4.4, 3.6, 0.4]} />
-            <primitive object={windowMaterial} attach="material" />
+          <mesh key={`arts-w-side-${gi}`} position={[gx, 1.8, -3.5]} material={MAT_COMBAT_GLASS} userData={{ noCollide: true }}>
+            <boxGeometry args={[4.4, 3.6, 0.15]} />
           </mesh>
         ))}
-        {/* Parted Open Sliding Glass Doors (Non-Colliding) */}
         {[-2.9, 2.9].map((dx, di) => (
           <mesh key={`arts-w-door-${di}`} position={[dx, 1.7, -3.2]} userData={{ noCollide: true }}>
             <boxGeometry args={[1.6, 3.4, 0.1]} />
@@ -344,7 +320,6 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
             <cylinderGeometry args={[0.38, 0.42, 5.2, 16]} />
           </mesh>
         ))}
-        {/* Smooth Two-Tier Entrance Steps */}
         <mesh position={[0, 0.15, 2.4]} receiveShadow>
           <boxGeometry args={[16, 0.3, 5.4]} />
           <meshStandardMaterial color="#cbd5e1" roughness={0.7} />
@@ -358,7 +333,7 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
         )}
       </group>
 
-      {/* Secondary South Entrance Portico (+Z facing VCET Main Block — matching Main Block Side Portico) */}
+      {/* Secondary South Entrance Portico (+Z facing VCET Main Block) */}
       <group position={[0, 0, L / 2 + 3.8]}>
         <mesh position={[0, 5.4, 0]} castShadow material={wallWhiteMat}>
           <boxGeometry args={[16, 1.0, 7.5]} />
@@ -380,7 +355,6 @@ export const VetArtsArchitecture: React.FC<VetArtsArchitectureProps> = ({
           <boxGeometry args={[13.6, 0.22, 4.2]} />
           <meshStandardMaterial color="#cbd5e1" roughness={0.6} />
         </mesh>
-        {/* Open Arch Frame Leading Directly Inside South Wing */}
         <mesh position={[-3.3, 2.1, -3.5]} material={wallWhiteMat}>
           <boxGeometry args={[1.2, 4.2, 0.3]} />
         </mesh>
